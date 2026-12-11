@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: semantic.c   —   Phase 3 — Semantic analysis
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -18,7 +18,9 @@
  *
  * CREDITS
  *   Scope stack, two-pass analysis and all semantic checks, including the
- *   loop-depth check for break and continue: Alissa Head.
+ *   loop-depth check for break and continue, the switch checks (one
+ *   default, no duplicate case values) and the constant-condition
+ *   warnings: Alissa Head.
  * ========================================================================= */
 
 /* SEMANTIC ANALYSIS IMPLEMENTATION - WITH FUNCTION SUPPORT
@@ -29,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <limits.h>
 #include "semantic.h"
 #include "symtab.h"
 #include "trace.h"
@@ -86,7 +89,56 @@ static FuncEntry* currentFunc = NULL;   /* NULL outside any function body  */
 static int programHasFunctions = 0;     /* 0 = Project 2 style flat program */
 static int uniqueCounter = 0;           /* Numbers the `x.N` spellings      */
 static int loopDepth = 0;               /* Loops enclosing the current
-                                         * statement; break needs one       */
+                                         * statement; continue needs one    */
+static int switchDepth = 0;             /* Switches enclosing it; break
+                                         * needs a loop OR a switch         */
+
+static void checkSwitch(ASTNode* node);
+
+/* Print a warning.  Warnings do not stop compilation. */
+static void warn(int lineno, const char* fmt, ...) {
+    va_list ap;
+    fprintf(stderr, "Warning at line %d: ", lineno);
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "\n");
+    semInfo.warningCount++;
+}
+
+/* If `node` is an expression whose value is known at compile time, store it
+ * in *value and return 1; otherwise return 0.  Built only from literals and
+ * operators, so it never needs to know what a variable holds.  Arithmetic
+ * wraps at 32 bits, as the machine's does, and a division by zero is "not
+ * constant" (it would trap at run time, so the compiler says nothing). */
+static int constantValue(ASTNode* node, int* value) {
+    int a, b;
+    if (!node) return 0;
+    if (node->type == NODE_NUM) { *value = node->data.num; return 1; }
+    if (node->type != NODE_BINOP) return 0;
+    if (!constantValue(node->data.binop.left, &a)) return 0;
+    switch (node->data.binop.op) {
+        case 'u': *value = (int)(0u - (unsigned)a); return 1;
+        case '!': *value = !a;                       return 1;
+    }
+    if (!constantValue(node->data.binop.right, &b)) return 0;
+    switch (node->data.binop.op) {
+        case '+': *value = (int)((unsigned)a + (unsigned)b); return 1;
+        case '-': *value = (int)((unsigned)a - (unsigned)b); return 1;
+        case '*': *value = (int)((unsigned)a * (unsigned)b); return 1;
+        case '/': if (b == 0 || (a == INT_MIN && b == -1)) return 0;
+                  *value = a / b;                            return 1;
+        case '<': *value = a <  b; return 1;
+        case '>': *value = a >  b; return 1;
+        case 'L': *value = a <= b; return 1;
+        case 'G': *value = a >= b; return 1;
+        case 'E': *value = a == b; return 1;
+        case 'N': *value = a != b; return 1;
+        case '&': *value = a && b; return 1;
+        case '|': *value = a || b; return 1;
+        default:  return 0;
+    }
+}
 
 /* Initialize semantic analyzer */
 void initSemantic() {
@@ -98,6 +150,7 @@ void initSemantic() {
     programHasFunctions = 0;
     uniqueCounter = 0;
     loopDepth = 0;
+    switchDepth = 0;
 
     trace("SEMANTIC ANALYZER: initialized\n\n");
 }
@@ -554,41 +607,73 @@ static void checkStmt(ASTNode* node) {
             exitScope();
             break;
 
-        case NODE_IF:
+        case NODE_IF: {
+            int value;
             checkExpr(node->data.ifstmt.cond);
+            /* A constant condition is legal, but it is almost never what the
+             * programmer meant: one branch can never run. */
+            if (constantValue(node->data.ifstmt.cond, &value)) {
+                if (value)
+                    warn(node->lineno, "the if condition is always true, so %s",
+                         node->data.ifstmt.elseStmt ? "the else branch can never run"
+                                                    : "the test is pointless");
+                else
+                    warn(node->lineno, "the if condition is always false, so the "
+                         "then branch can never run");
+            }
             checkStmt(node->data.ifstmt.thenStmt);
             checkStmt(node->data.ifstmt.elseStmt);
             break;
+        }
 
         case NODE_WHILE:
-        case NODE_FOR:
+        case NODE_FOR: {
             /* The init, condition and update are checked OUTSIDE the depth
              * count: only the body is "inside the loop".  (The grammar keeps
              * break out of those parts anyway, since they are expressions and
              * assignments, never statements.) */
+            int value;
             checkStmt(node->data.loop.init);
             checkExpr(node->data.loop.cond);
+            /* Only a constant FALSE loop condition is suspicious.  while (1)
+             * with a break inside is a normal idiom and gets no warning. */
+            if (constantValue(node->data.loop.cond, &value) && !value)
+                warn(node->lineno, "the loop condition is always false, so the "
+                     "loop body can never run");
             checkStmt(node->data.loop.update);
             loopDepth++;
             checkStmt(node->data.loop.body);
             loopDepth--;
             break;
+        }
+
+        case NODE_SWITCH:
+            checkSwitch(node);
+            break;
 
         case NODE_BREAK:
-        case NODE_CONTINUE:
             /* The smallest example of a context-sensitive rule.  `break;`
              * matches its grammar rule wherever it appears; whether it is
-             * inside a loop depends on what surrounds it, which a context-free
-             * production cannot see.  A depth counter settles it here. */
-            if (loopDepth == 0) {
-                const char* word = node->type == NODE_BREAK ? "break" : "continue";
-                semanticError(node->type == NODE_BREAK ? "Break Outside Loop"
-                                                       : "Continue Outside Loop",
-                              node->lineno, "use it only inside a while or for loop",
-                              "'%s' is not inside any loop", word);
+             * inside a loop or switch depends on what surrounds it, which a
+             * context-free production cannot see.  Depth counters settle it. */
+            if (loopDepth == 0 && switchDepth == 0) {
+                semanticError("Break Outside Loop", node->lineno,
+                              "use it only inside a while, for or switch",
+                              "'break' is not inside any loop or switch");
             } else {
-                trace("  ✓ %s is inside a loop (line %d)\n",
-                      node->type == NODE_BREAK ? "break" : "continue", node->lineno);
+                trace("  ✓ break is inside a loop or switch (line %d)\n", node->lineno);
+            }
+            break;
+
+        case NODE_CONTINUE:
+            /* continue needs a LOOP: a switch has no next iteration.  Inside
+             * a switch that is itself inside a loop, it continues the loop. */
+            if (loopDepth == 0) {
+                semanticError("Continue Outside Loop", node->lineno,
+                              "use it only inside a while or for loop",
+                              "'continue' is not inside any loop");
+            } else {
+                trace("  ✓ continue is inside a loop (line %d)\n", node->lineno);
             }
             break;
 
@@ -599,6 +684,47 @@ static void checkStmt(ASTNode* node) {
         default:
             break;
     }
+}
+
+/* Check a switch.  The controlling expression is checked like any other; the
+ * clause bodies share ONE scope (the switch's braces), as in C.  Two rules
+ * here are the reason this needs a semantic phase at all: the grammar for a
+ * case clause is satisfied however many times it appears and with whatever
+ * value, so "at most one default" and "no duplicate values" cannot be
+ * grammar rules.  A nested switch starts its own checks, so it may reuse the
+ * outer switch's values. */
+static void checkSwitch(ASTNode* node) {
+    checkExpr(node->data.switchstmt.expr);
+
+    ASTNode* firstDefault = NULL;
+    for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next) {
+        if (c->data.caseclause.isDefault) {
+            if (firstDefault) {
+                semanticError("Duplicate Default", c->lineno, "keep only one default",
+                              "This switch already has a default (line %d)",
+                              firstDefault->lineno);
+            } else {
+                firstDefault = c;
+            }
+            continue;
+        }
+        for (ASTNode* e = node->data.switchstmt.clauses; e != c; e = e->data.caseclause.next) {
+            if (!e->data.caseclause.isDefault &&
+                e->data.caseclause.value == c->data.caseclause.value) {
+                semanticError("Duplicate Case Value", c->lineno, NULL,
+                              "duplicate case value %d (first used on line %d)",
+                              c->data.caseclause.value, e->lineno);
+                break;
+            }
+        }
+    }
+
+    enterScope();
+    switchDepth++;
+    for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next)
+        checkStmtList(c->data.caseclause.body);
+    switchDepth--;
+    exitScope();
 }
 
 /* Check statement list */
@@ -636,6 +762,17 @@ static int alwaysReturns(ASTNode* node) {
                                     alwaysReturns(node->data.stmtlist.stmt);
         case NODE_IF:        return alwaysReturns(node->data.ifstmt.thenStmt) &&
                                     alwaysReturns(node->data.ifstmt.elseStmt);
+        case NODE_SWITCH: {
+            /* Always returns if there is a default (so some clause runs) and
+             * every clause with a body ends in a return.  An empty body falls
+             * through into the next clause, so it needs no return of its own. */
+            int hasDefault = 0;
+            for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next) {
+                if (c->data.caseclause.isDefault) hasDefault = 1;
+                if (c->data.caseclause.body && !alwaysReturns(c->data.caseclause.body)) return 0;
+            }
+            return hasDefault;
+        }
         default:             return 0;
     }
 }
@@ -700,6 +837,7 @@ static void registerFunctions(ASTNode* node) {
 static void checkFuncDef(ASTNode* node) {
     currentFunc = findFunction(node->data.funcdef.name);
     loopDepth = 0;      /* a loop around a CALL does not enclose the callee */
+    switchDepth = 0;
     trace("\nEntering function '%s'\n", node->data.funcdef.name);
 
     enterScope();
