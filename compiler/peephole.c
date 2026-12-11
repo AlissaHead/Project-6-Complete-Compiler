@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: peephole.c   —   Phase 6b — peephole optimization of MIPS assembly
  * -------------------------------------------------------------------------
  * codegen.c writes the assembly for a whole program into a temporary file,
@@ -20,6 +20,8 @@
  *   dead write           li $v0, 0   ... li $v0, 10      li $v0, 10
  *                        (a register written and then overwritten, or never
  *                         read again before the function returns or exits)
+ *   compare+branch       slt $t2, $a, $b / beqz $t2, L   bge $a, $b, L
+ *   (Project 5)          (only when $t2 is dead on BOTH paths afterward)
  *
  * WHY THESE ARE SAFE
  *   The window rules (first four) only look at ADJACENT instructions, with
@@ -30,7 +32,9 @@
  *   execution can take (fall-through), and gives up — keeping the
  *   instruction — the moment it meets anything it cannot reason about: a
  *   branch, a jump, a call, a directive, or an instruction it does not
- *   recognise.  It concludes "dead" only when it sees the register
+ *   recognise.  (An unconditional `j` is the one exception: it has a
+ *   single successor, so the scan follows it, at most 16 hops.)
+ *   It concludes "dead" only when it sees the register
  *   overwritten before being read, or reaches `jr $ra` / the exit syscall
  *   (the $t and $a registers are caller-saved, so nobody reads them after a
  *   return; only $v0, the return value, survives `jr`).
@@ -232,9 +236,16 @@ static int isExitSyscall(char** lines, int j) {
     return 0;
 }
 
+static int findLabelLine(char** lines, int n, const char* name);
+
 /* Is the value written to `r` by the instruction at i never read?  See the
- * header comment for the reasoning; every uncertain case answers "no". */
+ * header comment for the reasoning; every uncertain case answers "no".
+ *
+ * An unconditional `j L` has only one successor, so the scan follows it to L
+ * instead of giving up.  A conditional branch has two, and the scan still
+ * stops there.  The hop limit keeps a jump cycle from scanning forever. */
 static int isDeadWrite(char** lines, int n, int i, const char* r) {
+    int hops = 0;
     for (int j = i + 1; j < n; j++) {
         if (!lines[j]) continue;
         Ins in;
@@ -243,9 +254,15 @@ static int isDeadWrite(char** lines, int n, int i, const char* r) {
         if (in.kind == K_DIRECTIVE) return 0;
         if (isExitSyscall(lines, j)) return strcmp(r, "$v0") != 0;
         if (readsReg(&in, r)) return 0;
+        if (!strcmp(in.op, "j") && in.nargs == 1) {
+            int target = findLabelLine(lines, n, in.arg[0]);
+            if (target < 0 || ++hops > 16) return 0;
+            j = target;                                         /* resume after the label */
+            continue;
+        }
         if (isControl(&in)) {
             if (!strcmp(in.op, "jr")) return strcmp(r, "$v0") != 0;  /* $v0 = return value */
-            return 0;                                                /* branch/jump/call  */
+            return 0;                                                /* branch/call       */
         }
         const char* w = writtenReg(&in);
         if (w && !strcmp(w, r)) return 1;                           /* overwritten unread */
@@ -274,6 +291,34 @@ static void deleteLine(char** lines, int i) {
     lines[i] = NULL;
 }
 
+/* COMPARE-AND-BRANCH FUSION (Project 5).
+ * Every if, loop test and switch case is generated as a comparison into a
+ * register followed by a branch on that register:
+ *        sle  $t2, $t0, $t1             seq  $t2, $t0, $t1
+ *        beqz $t2, L1                   bnez $t2, L4
+ * MIPS can branch on the comparison itself, so the pair becomes one branch:
+ *        bgt  $t0, $t1, L1              beq  $t0, $t1, L4
+ * The comparison's result must not be needed afterwards, on EITHER path:
+ * the fall-through code and the code at the branch target are both checked.
+ * In SPIM sle, sge, seq and sne each expand to several real instructions,
+ * while a two-register branch is at most two, so this saves executed
+ * instructions on every decision.  Returns the fused branch's mnemonic, or
+ * NULL if `cmp` is not a comparison. */
+static const char* fusedBranch(const char* cmp, int branchIfTrue) {
+    static const char* const ops[][3] = {
+        /* compare   branch if false   branch if true */
+        { "slt", "bge", "blt" }, { "sgt", "ble", "bgt" },
+        { "sle", "bgt", "ble" }, { "sge", "blt", "bge" },
+        { "seq", "bne", "beq" }, { "sne", "beq", "bne" },
+    };
+    for (size_t k = 0; k < sizeof ops / sizeof ops[0]; k++)
+        if (strcmp(cmp, ops[k][0]) == 0) return ops[k][branchIfTrue ? 2 : 1];
+    return NULL;
+}
+
+/* Fusion is switched off by the -nofuse flag, to measure what it saves. */
+int fuseBranches = 1;
+
 /* ---------------------------------------------------------------------------
  * ONE SWEEP — returns how many changes it made
  * -------------------------------------------------------------------------*/
@@ -285,6 +330,28 @@ static int sweep(char** lines, int n, PeepStats* st) {
         Ins a;
         parseLine(lines[i], &a);
         if (a.kind != K_INSTR) continue;
+
+        /* cmp $d, $x, $y ; beqz/bnez $d, L   ->   b<cond> $x, $y, L */
+        if (fuseBranches && a.nargs == 3 && a.arg[1][0] == '$' && a.arg[2][0] == '$') {
+            Ins b;
+            int j = nextAdjacentInstr(lines, n, i, &b);
+            int ifTrue = j >= 0 && !strcmp(b.op, "bnez");
+            const char* br = (j >= 0 && (ifTrue || !strcmp(b.op, "beqz")) && b.nargs == 2 &&
+                              !strcmp(b.arg[0], a.arg[0])) ? fusedBranch(a.op, ifTrue) : NULL;
+            int target = br ? findLabelLine(lines, n, b.arg[1]) : -1;
+            if (br && target >= 0 &&
+                strcmp(a.arg[0], a.arg[1]) != 0 && strcmp(a.arg[0], a.arg[2]) != 0 &&
+                isDeadWrite(lines, n, j, a.arg[0]) && isDeadWrite(lines, n, target, a.arg[0])) {
+                char text[2048];
+                snprintf(text, sizeof text,
+                         "    %-4s %s, %s, %s      # peephole: fused %s + %s",
+                         br, a.arg[1], a.arg[2], b.arg[1], a.op, b.op);
+                replaceLine(lines, i, text);
+                deleteLine(lines, j);
+                st->branchFuse++; changes++;
+                continue;
+            }
+        }
 
         /* move $tX, $tX does nothing */
         if (!strcmp(a.op, "move") && a.nargs == 2 && !strcmp(a.arg[0], a.arg[1])) {

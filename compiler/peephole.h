@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: peephole.h   —   Phase 6b — peephole optimization of MIPS assembly
  * -------------------------------------------------------------------------
  * PIPELINE
@@ -35,6 +35,7 @@ typedef struct {
     int deadWrite;       /* register written, then overwritten / never read  */
     int jumpToNext;      /* j L ; L:                            -> L:        */
     int jumpThread;      /* j L1 ... L1: j L2                   -> j L2      */
+    int branchFuse;      /* sle $d,$a,$b ; beqz $d,L            -> bgt $a,$b,L */
 } PeepStats;
 
 /* Optimize `n` lines of assembly held in `lines` (each one malloc'd, no
@@ -44,5 +45,9 @@ int peepholeOptimize(char** lines, int n, PeepStats* st);
 
 /* Count real instructions (not labels, directives, comments or blanks). */
 int countInstructions(char** lines, int n);
+
+/* 1 (default) = fuse a comparison with the branch that tests it; 0 = don't.
+ * The -nofuse flag clears it, to measure what the fusion saves. */
+extern int fuseBranches;
 
 #endif

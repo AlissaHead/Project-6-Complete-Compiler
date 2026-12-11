@@ -164,6 +164,40 @@ int main(void) {
           LINES("L1:", "j L2", "L2:", "j L1"),
           LINES("L1:", "L2:", "j L1"));          /* only the jump-to-next goes */
 
+    /* ---------------- compare-and-branch fusion (Project 5) ------------- */
+    check("sle + beqz fuses into bgt (branch when the test is FALSE)",
+          LINES("sle $t2, $t0, $t1", "beqz $t2, L1", "sw $t0, 0($sp)", "jr $ra",
+                "L1:", "sw $t1, 4($sp)", "jr $ra"),
+          LINES("bgt $t0, $t1, L1", "sw $t0, 0($sp)", "jr $ra",
+                "L1:", "sw $t1, 4($sp)", "jr $ra"));
+
+    check("seq + bnez fuses into beq (switch dispatch shape)",
+          LINES("seq $t3, $t0, $t1", "bnez $t3, L2", "sw $t0, 0($sp)", "jr $ra",
+                "L2:", "jr $ra"),
+          LINES("beq $t0, $t1, L2", "sw $t0, 0($sp)", "jr $ra", "L2:", "jr $ra"));
+
+    check("the target is reached through a jump and still checked",
+          LINES("sge $t2, $t0, $t1", "beqz $t2, L1", "jr $ra",
+                "L1:", "j L3", "L3:", "li $t2, 0", "sw $t2, 0($sp)", "jr $ra"),
+          LINES("blt $t0, $t1, L1", "jr $ra",
+                "L1:", "L3:", "li $t2, 0", "sw $t2, 0($sp)", "jr $ra"));
+
+    check("no fusion when the result is read on the fall-through path",
+          LINES("slt $t2, $t0, $t1", "beqz $t2, L1", "sw $t2, 0($sp)", "jr $ra",
+                "L1:", "jr $ra"),
+          LINES("slt $t2, $t0, $t1", "beqz $t2, L1", "sw $t2, 0($sp)", "jr $ra",
+                "L1:", "jr $ra"));
+
+    check("no fusion when the result is read at the branch target",
+          LINES("slt $t2, $t0, $t1", "beqz $t2, L1", "jr $ra",
+                "L1:", "sw $t2, 0($sp)", "jr $ra"),
+          LINES("slt $t2, $t0, $t1", "beqz $t2, L1", "jr $ra",
+                "L1:", "sw $t2, 0($sp)", "jr $ra"));
+
+    check("no fusion when the comparison overwrites one of its own operands",
+          LINES("slt $t0, $t0, $t1", "beqz $t0, L1", "jr $ra", "L1:", "jr $ra"),
+          LINES("slt $t0, $t0, $t1", "beqz $t0, L1", "jr $ra", "L1:", "jr $ra"));
+
     printf("\n  %d case(s), %d failure(s)\n", cases, failures);
     return failures ? 1 : 0;
 }

@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: main.c   —   The driver — runs all six phases in order
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -15,7 +15,8 @@
  *   The output files, a summary, and exit status 0 (success) or 1 (any error).
  *
  * CREDITS
- *   Six-phase driver from the CST-405 course starter code.  Lexical-error check, -O0, -onepass and -nopeep
+ *   Six-phase driver from the CST-405 course starter code.  Lexical-error check, -O0, -onepass,
+ *   -nopeep and -nofuse
  *   flags, and the peephole report: Alissa Head.
  * ========================================================================= */
 
@@ -36,7 +37,7 @@
  * the work of fixing it.
  *
  * USAGE
- *   ./minicompiler <input.cm> <output.s> [-q] [-O0] [-onepass] [-nopeep]
+ *   ./minicompiler <input.cm> <output.s> [-q] [-O0] [-onepass] [-nopeep] [-nofuse]
  *
  *   -q        quiet: print only errors and the final summary.  Use this once
  *             the trace stops being useful and you just want the assembly.
@@ -45,6 +46,8 @@
  *   -onepass  stop the TAC optimizer after ONE pass instead of running it
  *             to a fixed point, to show what a single pass misses
  *   -nopeep   skip the peephole pass over the generated MIPS
+ *   -nofuse   keep the peephole pass but do not fuse a comparison with
+ *             the branch that tests it, to measure what fusing saves
  *
  *   Exit status is 0 when the program compiled and 1 when any phase found
  *   an error (lexical, syntax or semantic), so scripts and `make test` can
@@ -110,7 +113,7 @@ static void deriveTacNames(const char* out, char* tac, char* opt) {
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
-        printf("Usage: %s <input.cm> <output.s> [-q] [-O0] [-onepass] [-nopeep]\n", argv[0]);
+        printf("Usage: %s <input.cm> <output.s> [-q] [-O0] [-onepass] [-nopeep] [-nofuse]\n", argv[0]);
         printf("Example: ./minicompiler test.c test.s\n");
         return 1;
     }
@@ -120,8 +123,9 @@ int main(int argc, char* argv[]) {
         else if (strcmp(argv[i], "-O0") == 0)     optimize = 0;
         else if (strcmp(argv[i], "-nopeep") == 0) peepholeEnabled = 0;
         else if (strcmp(argv[i], "-onepass") == 0) maxOptPasses = 1;
+        else if (strcmp(argv[i], "-nofuse") == 0)  fuseBranches = 0;
         else {
-            fprintf(stderr, "Error: unknown option '%s' (expected -q, -O0, -onepass or -nopeep)\n", argv[i]);
+            fprintf(stderr, "Error: unknown option '%s' (expected -q, -O0, -onepass, -nopeep or -nofuse)\n", argv[i]);
             return 1;
         }
     }
