@@ -1,0 +1,15 @@
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Duplicate Case Value                      ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 11
+  ❌ Error: duplicate case value 1 (first used on line 10)
+
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Duplicate Default                         ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 13
+  ❌ Error: This switch already has a default (line 12)
+  💡 Suggestion: keep only one default
+

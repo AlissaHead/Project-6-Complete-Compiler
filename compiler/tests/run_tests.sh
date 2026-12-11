@@ -10,6 +10,10 @@
 #                             status), and the compiler's error messages on
 #                             stderr must be exactly this
 #
+# Optionally, next to a .out file:
+#   tests/expected/NAME.warn  the program compiles, AND the warnings it prints
+#                             on stderr must be exactly this
+#
 # Programs that compile are checked twice: once fully optimized, and once with
 # every optimization switched off (-O0 -nopeep).  Both builds must print the
 # same thing — an optimizer that changes a program's output is a broken one.
@@ -59,6 +63,14 @@ for src in tests/*.cm; do
                 report "$label" FAIL "$TMP/diff"
             fi
         done
+        warn="tests/expected/$name.warn"
+        if [ -f "$warn" ]; then
+            if diff -u "$warn" "$TMP/stderr" >"$TMP/diff"; then
+                report "$name (warnings as expected)" OK
+            else
+                report "$name (warnings)" FAIL "$TMP/diff"
+            fi
+        fi
 
     elif [ -f "$err" ]; then
         # ---- must be rejected, with exactly the expected diagnostics ----

@@ -1,0 +1,94 @@
+/* Expected output: 10  20  30  0  0  10  20  45  45  -1  77  1  30  3  1  2
+ * switch: dispatch, fall-through, default anywhere, and break.
+ *   f(x): case 1 breaks, case 2 FALLS THROUGH into case 3, default prints 0
+ *     f(1) -> 10      f(2) -> 20 30      f(9) -> 0
+ *   a default written FIRST is still tested LAST, and falls into case 1:
+ *     g(9) -> 0 10    g(2) -> 20
+ *   grouped cases (an empty body falls through):  h(4) h(5) -> 45 45
+ *   a negative case value:                        k(-3) -> -1
+ *   no default and no match: prints nothing, then 77
+ *   the controlling expression runs ONCE: next() prints 1 and returns 3,
+ *     although the dispatch tests three values -> 1, then 30
+ *   return from inside a case leaves the function, no fall-through: r(3) -> 3
+ *   an empty switch is legal (prints nothing); switch (2) falls from case 2
+ *     into case 3 -> 1 2 */
+int calls;
+
+int next() { print(1); calls = calls + 1; return 3; }
+
+int f(int x) {
+    switch (x) {
+        case 1: print(10); break;
+        case 2: print(20);
+        case 3: print(30); break;
+        default: print(0);
+    }
+    return 0;
+}
+
+int g(int x) {
+    switch (x) {
+        default: print(0);
+        case 1: print(10); break;
+        case 2: print(20);
+    }
+    return 0;
+}
+
+int h(int x) {
+    switch (x) {
+        case 4:
+        case 5: print(45); break;
+        default: print(0);
+    }
+    return 0;
+}
+
+int k(int x) {
+    switch (x) {
+        case -3: print(-1); break;
+        case 3: print(1); break;
+    }
+    return 0;
+}
+
+int r(int x) {
+    switch (x) {
+        case 1: return 1;
+        case 2: return 2;
+        case 3: return 3;
+    }
+    return 0;
+}
+
+int main() {
+    int y;
+    f(1);
+    f(2);
+    f(9);
+    g(9);
+    g(2);
+    h(4);
+    h(5);
+    k(-3);
+    y = 5;
+    switch (y) {
+        case 1: print(1); break;
+        case 2: print(2); break;
+    }
+    print(77);
+    calls = 0;
+    switch (next()) {
+        case 1: print(10); break;
+        case 2: print(20); break;
+        case 3: print(30); break;
+    }
+    print(r(3));
+    switch (y) { }
+    switch (2) {
+        case 1: print(0);
+        case 2: print(1);
+        case 3: print(2);
+    }
+    return 0;
+}

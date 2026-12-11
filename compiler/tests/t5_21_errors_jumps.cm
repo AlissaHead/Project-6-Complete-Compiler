@@ -1,0 +1,16 @@
+/* THIS PROGRAM IS SUPPOSED TO FAIL.
+ * A switch can be broken out of, but it has no "next iteration".
+ * Expected errors:
+ *   line 10  continue inside a switch that is not inside a loop
+ *   line 13  break outside any loop or switch
+ * The break on line 9 is legal: it leaves the switch. */
+int main() {
+    switch (1) {
+        case 1: break;
+        case 2: continue;
+    }
+    {
+        break;
+    }
+    return 0;
+}

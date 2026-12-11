@@ -1,0 +1,57 @@
+/* Expected output: 0  1  2  12  4  11  4  6  100  200
+ * switch inside loops, and loops inside switch.
+ *   break inside a switch leaves the SWITCH, not the loop: for i = 0..3 the
+ *     loop prints i, except case 3 prints 12 -> 0 1 2 12, and the loop runs
+ *     to completion, so i ends at 4
+ *   continue inside a switch continues the enclosing LOOP: for i = 0..7, odd
+ *     values continue (skipping both the add and the s = s - 1); each even
+ *     value adds i - 1.  s = (0-1)+(2-1)+(4-1)+(6-1) = 8, printed as s + 3 = 11
+ *   a while loop with its own break inside a case: counts to 4
+ *   s = 6 is printed after that switch
+ *   a switch nested inside a switch, reusing the outer values: 100 200 */
+int main() {
+    int i;
+    int s;
+    int j;
+    for (i = 0; i < 4; i = i + 1) {
+        switch (i) {
+            case 3: print(12); break;
+            default: print(i);
+        }
+    }
+    print(i);
+    s = 0;
+    for (i = 0; i < 8; i = i + 1) {
+        switch (i / 2 * 2 == i) {
+            case 0: continue;
+            default: s = s + i;
+        }
+        s = s - 1;
+    }
+    print(s + 3);
+    switch (s) {
+        case 8:
+            j = 0;
+            while (1) {
+                j = j + 1;
+                if (j == 4) break;
+            }
+            print(j);
+            break;
+        default: print(0);
+    }
+    s = 6;
+    print(s);
+    i = 1;
+    switch (i) {
+        case 1:
+            switch (i + 1) {
+                case 1: print(0); break;
+                case 2: print(100); break;
+            }
+            print(200);
+            break;
+        case 2: print(0); break;
+    }
+    return 0;
+}

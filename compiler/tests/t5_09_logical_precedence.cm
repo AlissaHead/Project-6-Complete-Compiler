@@ -1,0 +1,29 @@
+/* Expected output: 1  1  1  0  0  1  1  1
+ * Precedence of the logical operators, loosest to tightest:
+ *   ||   &&   == !=   < > <= >=   + -   * /   unary - and !
+ * Every line prints a different value if the grouping is wrong; the wrong
+ * grouping and its value are shown for each.  With a=1, b=0, c=0, d=5:
+ *   a || b && c        a || (b && c)    = 1     (a || b) && c    = 0
+ *   b && c || a        (b && c) || a    = 1     b && (c || a)    = 0
+ *   !d + 1             (!d) + 1         = 1     !(d + 1)         = 0
+ *   !b == d            (!b) == d        = 0     !(b == d)        = 1
+ *   d > 3 && d < 5     (d>3) && (d<5)   = 0     d > (3&&d) < 5   = 1
+ *   a + b && c + d     (a+b) && (c+d)   = 1     a + (b&&c) + d   = 6
+ *   d - 5 || a         (d-5) || a       = 1     d - (5||a)       = 4
+ *   !b || a && c       (!b) || (a&&c)   = 1     !(b||a) && c     = 0 */
+int show(int a, int b, int c, int d) {
+    print(a || b && c);
+    print(b && c || a);
+    print(!d + 1);
+    print(!b == d);
+    print(d > 3 && d < 5);
+    print(a + b && c + d);
+    print(d - 5 || a);
+    print(!b || a && c);
+    return 0;
+}
+
+int main() {
+    show(1, 0, 0, 5);
+    return 0;
+}

@@ -1,0 +1,92 @@
+/* Expected output: 3  2  9  6  -1  4  2  1  0  3  1  2  4
+ * Decisions combined with loops, arrays and functions, on the array
+ * a = {3, 1, 4, 1, 5, 9, 2, 6}.
+ *   count: an if inside an if inside a loop counts values that are above 2
+ *     AND odd: 3, 5, 9 -> 3
+ *   a while loop whose condition uses &&: i < 8 && a[i] != 4 stops at the 4,
+ *     index 2 -> 2
+ *   the largest element, found with an if in a loop -> 9
+ *   linear search with a return from inside the loop: 2 is at index 6, and
+ *     7 is missing -> 6, -1
+ *   values below 2 OR above 5: 1, 1, 9, 6 -> 4
+ *   an else-if chain: size(12) size(1) size(0) -> 2 1 0
+ *   an if-else nested inside an else-if: pick(4,4) pick(9,4) pick(5,4)
+ *     pick(1,4) -> 3 1 2 4 */
+int a[8];
+
+int count(int n) {
+    int i;
+    int c;
+    c = 0;
+    for (i = 0; i < n; i = i + 1) {
+        if (a[i] > 2) {
+            if (a[i] / 2 * 2 != a[i]) {
+                c = c + 1;
+            }
+        }
+    }
+    return c;
+}
+
+int maxOf(int n) {
+    int i;
+    int m;
+    m = a[0];
+    for (i = 1; i < n; i = i + 1) {
+        if (a[i] > m) m = a[i];
+    }
+    return m;
+}
+
+int find(int n, int want) {
+    int i;
+    for (i = 0; i < n; i = i + 1) {
+        if (a[i] == want) return i;
+    }
+    return -1;
+}
+
+int size(int x) {
+    if (x > 10) return 2;
+    else if (x > 0) return 1;
+    else return 0;
+}
+
+int pick(int x, int y) {
+    if (x > y) {
+        if (x > 2 * y) return 1;
+        else return 2;
+    } else if (x == y) {
+        return 3;
+    }
+    return 4;
+}
+
+int main() {
+    int i;
+    int c;
+    a[0] = 3; a[1] = 1; a[2] = 4; a[3] = 1;
+    a[4] = 5; a[5] = 9; a[6] = 2; a[7] = 6;
+    print(count(8));
+    i = 0;
+    while (i < 8 && a[i] != 4) {
+        i = i + 1;
+    }
+    print(i);
+    print(maxOf(8));
+    print(find(8, 2));
+    print(find(8, 7));
+    c = 0;
+    for (i = 0; i < 8; i = i + 1) {
+        if (a[i] < 2 || a[i] > 5) c = c + 1;
+    }
+    print(c);
+    print(size(12));
+    print(size(1));
+    print(size(0));
+    print(pick(4, 4));
+    print(pick(9, 4));
+    print(pick(5, 4));
+    print(pick(1, 4));
+    return 0;
+}

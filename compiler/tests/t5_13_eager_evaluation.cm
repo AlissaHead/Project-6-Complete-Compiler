@@ -1,0 +1,17 @@
+/* Expected output: 7  8  0  7  8  1
+ * && and || in this compiler are EAGER: both operands are always evaluated.
+ * (C short-circuits instead, and would print 7 0 / 7 1 here, skipping the
+ * second call.  This test documents the difference so it is never a
+ * surprise; the README explains the choice.)
+ *   left() prints 7 and returns 0; right() prints 8 and returns 1
+ *   left() && right():   both run (7 8), result 0
+ *   one() || right():    both run (7 8), result 1 */
+int left()  { print(7); return 0; }
+int one()   { print(7); return 1; }
+int right() { print(8); return 1; }
+
+int main() {
+    print(left() && right());
+    print(one() || right());
+    return 0;
+}

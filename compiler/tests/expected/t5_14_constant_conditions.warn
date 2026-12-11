@@ -1,0 +1,4 @@
+Warning at line 14: the if condition is always false, so the then branch can never run
+Warning at line 15: the if condition is always true, so the else branch can never run
+Warning at line 16: the if condition is always true, so the test is pointless
+Warning at line 17: the loop condition is always false, so the loop body can never run

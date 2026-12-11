@@ -1,0 +1,13 @@
+Lexical Error at line 13, column 13: unknown character '&'
+Syntax Error at line 13, column 14: missing ')' to close the '(' after print
+    13 |     print(a & 1);
+       |              ^
+Syntax Error at line 14, column 23: syntax error, unexpected identifier, expecting number or '-'
+    14 |     switch (a) { case a: print(1); }
+       |                       ^
+Syntax Error at line 16, column 5: syntax error, unexpected case
+    16 |     case 2: print(2);
+       |     ^
+Syntax Error at line 18, column 1: syntax error, unexpected '}'
+    18 | }
+       | ^

@@ -1,0 +1,20 @@
+/* THIS PROGRAM IS SUPPOSED TO FAIL.
+ * Two semantic checks a switch makes possible; neither can be a grammar rule,
+ * because a case clause is grammatical however often it appears with
+ * whatever value.  Expected errors:
+ *   line 11  duplicate case value 1 (first used on line 10)
+ *   line 13  a second default (the first is on line 12)
+ * The nested switch on lines 15-18 reuses the value 1 legally. */
+int main() {
+    switch (1) {
+        case 1: print(1);
+        case 1: print(2);
+        default: print(3);
+        default: print(4);
+    }
+    switch (2) {
+        case 1:
+            switch (3) { case 1: print(5); }
+    }
+    return 0;
+}

@@ -1,0 +1,21 @@
+/* Expected output: 2  3  4  5
+ * Conditions that are compile-time constants compile and run, but the
+ * semantic analyzer WARNS, because one branch can never run and the
+ * programmer probably did not mean it.  Expected warnings (stderr), from
+ * tests/expected/t5_14_constant_conditions.warn:
+ *   line 14: if (0)            then branch can never run
+ *   line 15: if (2 > 1)        else branch can never run
+ *   line 16: if (1 && !0)      always true, the test is pointless
+ *   line 17: while (3 < 1)     loop body can never run
+ *   while (1) with a break is a normal idiom and gets NO warning (line 18). */
+int main() {
+    int x;
+    x = 0;
+    if (0) print(1); else print(2);
+    if (2 > 1) print(3); else print(9);
+    if (1 && !0) print(4);
+    while (3 < 1) print(9);
+    while (1) { x = x + 5; break; }
+    print(x);
+    return 0;
+}

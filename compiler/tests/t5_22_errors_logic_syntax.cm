@@ -1,0 +1,18 @@
+/* THIS PROGRAM IS SUPPOSED TO FAIL.
+ * Expected:
+ *   line 9   lexical error: a single '&' is not an operator in this language.
+ *            The scanner drops it and keeps going, so the parser then sees
+ *            print(a 1) and also reports a missing ')'.
+ *   line 10  syntax error: a case label must be a constant, not a variable
+ *   line 12  syntax error: 'case' outside any switch.  Recovering from it
+ *            discards the enclosing block, so the final '}' on line 14 is
+ *            reported as unexpected too: a follow-on error, not a new one. */
+int main() {
+    int a;
+    a = 1;
+    print(a & 1);
+    switch (a) { case a: print(1); }
+    print(a);
+    case 2: print(2);
+    return 0;
+}

@@ -1,0 +1,62 @@
+/* Expected output: 1  2  3  4  5  6  7  8  9
+ * Nested if to four levels, with every path taken once.  classify() returns a
+ * different number for each region, so a branch attached to the wrong if, or
+ * a missing jump at the end of a then-branch, changes the output.
+ *   a > 0:  b > 0:  c > 0:  d > 0 -> 1   else 2
+ *                   else          -> 3
+ *           else    c > 0         -> 4   else 5
+ *   else    b > 0   c > 0         -> 6   else 7
+ *           else                  -> 8
+ *   and a level-four chain inside a loop: 9 */
+int classify(int a, int b, int c, int d) {
+    if (a > 0) {
+        if (b > 0) {
+            if (c > 0) {
+                if (d > 0) {
+                    return 1;
+                } else {
+                    return 2;
+                }
+            } else {
+                return 3;
+            }
+        } else {
+            if (c > 0) return 4;
+            else return 5;
+        }
+    } else {
+        if (b > 0) {
+            if (c > 0) return 6;
+            else return 7;
+        }
+    }
+    return 8;
+}
+
+int main() {
+    int i;
+    int found;
+    print(classify(1, 1, 1, 1));
+    print(classify(1, 1, 1, 0));
+    print(classify(1, 1, 0, 0));
+    print(classify(1, 0, 1, 0));
+    print(classify(1, 0, 0, 0));
+    print(classify(0, 1, 1, 0));
+    print(classify(0, 1, 0, 0));
+    print(classify(0, 0, 0, 0));
+    found = 0;
+    for (i = 0; i < 20; i = i + 1) {
+        if (i > 5) {
+            if (i < 15) {
+                if (i / 3 * 3 == i) {
+                    if (i > 8) {
+                        found = i;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    print(found);
+    return 0;
+}

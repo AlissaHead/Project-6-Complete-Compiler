@@ -308,6 +308,20 @@ int main(void) {
     check("while (1) with an unconditional break collapses to straight-line code",
           LINES("FUNC_BEGIN main", "PRINT 1", "RETURN 0", "FUNC_END main"));
 
+    /* ---------------- logical operators (Project 5) -------------------- */
+    initTAC();
+    E(TAC_FUNC_BEGIN, NULL, NULL, "main");
+    E(TAC_AND, "2", "1", "t0");              /* 1, not the bitwise 2 & 1 = 0 */
+    E(TAC_PRINT, "t0", NULL, NULL);
+    E(TAC_NOT, "5", NULL, "t1");             /* !5 = 0 */
+    E(TAC_PRINT, "t1", NULL, NULL);
+    E(TAC_OR, "0", "-3", "t2");              /* a negative number is true */
+    E(TAC_PRINT, "t2", NULL, NULL);
+    E(TAC_RETURN, "0", NULL, NULL);
+    E(TAC_FUNC_END, NULL, NULL, "main");
+    check("logical operators on constants fold to exactly 1 or 0",
+          LINES("FUNC_BEGIN main", "PRINT 1", "PRINT 0", "PRINT 1", "RETURN 0", "FUNC_END main"));
+
     printf("\n  %d case(s), %d failure(s)\n", cases, failures);
     return failures ? 1 : 0;
 }
