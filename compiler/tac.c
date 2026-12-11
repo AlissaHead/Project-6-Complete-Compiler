@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: tac.c   —   Phases 4 & 5 — Intermediate code and optimization
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -18,8 +18,9 @@
  *
  * CREDITS
  *   Temporary allocation and list handling from the CST-405 course starter code.
- *   AST -> TAC translation (including loop lowering and the break/continue
- *   label stack) and the optimizer: Alissa Head.
+ *   AST -> TAC translation (including loop lowering, the break/continue
+ *   label stack, the logical operators and switch lowering) and the
+ *   optimizer: Alissa Head.
  * ========================================================================= */
 
 #include <stdio.h>
@@ -150,6 +151,7 @@ void appendOptimizedTAC(TACInstr* instr) {
 
 /* Forward declarations */
 static void generateTACStmt(ASTNode* node);
+static void generateTACStmtList(ASTNode* node);
 
 /* More than four is rejected in semantic.c, so this only bounds the array. */
 #define MAX_CALL_ARGS 32
@@ -176,6 +178,81 @@ static void pushLoop(char* exitLabel, char* nextLabel) {
 
 static void popLoop(void) { loopTop--; }
 
+/* SWITCH LOWERING: dispatch first, then the bodies.
+ *
+ *     __swN = <controlling expression>      evaluated exactly ONCE
+ *     t = __swN == 1                       dispatch: one test per case,
+ *     IF_TRUE t GOTO Lcase1                 in source order
+ *     t = __swN == 2
+ *     IF_TRUE t GOTO Lcase2
+ *     GOTO Ldefault                         nothing matched (Lend if no default)
+ * Lcase1:  ...body...                      bodies: in SOURCE order,
+ * Lcase2:  ...body...                      with NO jump between them
+ * Ldefault: ...body...
+ * Lend:                                    break jumps here
+ *
+ * Fall-through is free: a body without a break simply runs off its end into
+ * the next one, because they are adjacent.  The default is TESTED last (it is
+ * what is left when nothing matched) but LAID OUT where it was written, so a
+ * case above it can fall into it.  A linear chain is correct for every set of
+ * case values; a jump table would be faster for dense values (see README).
+ *
+ * The controlling expression goes in a hidden local, __swN, so a call such as
+ * switch (next()) runs once rather than once per test.  Names starting with
+ * __sw are reserved, so a program cannot clash with it. */
+static int switchCounter = 0;
+
+static void generateTACSwitch(ASTNode* node) {
+    char swName[32];
+    snprintf(swName, sizeof swName, "__sw%d", switchCounter++);
+    appendTAC(createTAC(TAC_DECL, "int", NULL, swName));
+    char* value = generateTACExpr(node->data.switchstmt.expr);
+    appendTAC(createTAC(TAC_ASSIGN, value, NULL, swName));
+    freeTemp(value);
+    free(value);
+
+    /* One label per clause, and find the default */
+    int count = 0;
+    for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next) count++;
+    char** labels = malloc((count ? count : 1) * sizeof *labels);
+    char*  defaultLabel = NULL;
+    int i = 0;
+    for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next, i++) {
+        labels[i] = newLabel();
+        if (c->data.caseclause.isDefault) defaultLabel = labels[i];
+    }
+    char* end = newLabel();
+
+    /* Dispatch section */
+    i = 0;
+    for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next, i++) {
+        if (c->data.caseclause.isDefault) continue;
+        char constant[16];
+        snprintf(constant, sizeof constant, "%d", c->data.caseclause.value);
+        char* t = allocTemp();
+        appendTAC(createTAC(TAC_EQ, swName, constant, t));
+        appendTAC(createTAC(TAC_IF_TRUE, t, labels[i], NULL));
+        freeTemp(t);
+        free(t);
+    }
+    appendTAC(createTAC(TAC_GOTO, defaultLabel ? defaultLabel : end, NULL, NULL));
+
+    /* Body section.  break leaves the switch; continue belongs to the
+     * enclosing loop, if any, so its label is copied, not replaced. */
+    pushLoop(end, loopTop > 0 ? continueLabels[loopTop - 1] : NULL);
+    i = 0;
+    for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next, i++) {
+        appendTAC(createTAC(TAC_LABEL, NULL, NULL, labels[i]));
+        generateTACStmtList(c->data.caseclause.body);
+    }
+    popLoop();
+    appendTAC(createTAC(TAC_LABEL, NULL, NULL, end));
+
+    for (i = 0; i < count; i++) free(labels[i]);
+    free(labels);
+    free(end);
+}
+
 /* Emit a loop's exit test:  t = cond ; IF_FALSE t GOTO exitLabel */
 static void emitLoopTest(ASTNode* cond, char* exitLabel) {
     char* c = generateTACExpr(cond);
@@ -192,6 +269,8 @@ static TACOp binOpToTAC(char op) {
         case '-': return TAC_SUB;
         case '*': return TAC_MUL;
         case '/': return TAC_DIV;
+        case '&': return TAC_AND;
+        case '|': return TAC_OR;
         case '<': return TAC_LT;
         case '>': return TAC_GT;
         case 'L': return TAC_LE;
@@ -252,15 +331,28 @@ char* generateTACExpr(ASTNode* node) {
             return strdup(node->data.name);
 
         case NODE_BINOP: {
-            /* Unary minus has no right operand, and its own opcode. */
-            if (node->data.binop.op == 'u') {
+            /* Unary minus and logical NOT have no right operand, and each
+             * has its own opcode. */
+            if (node->data.binop.op == 'u' || node->data.binop.op == '!') {
                 char* operand = generateTACExpr(node->data.binop.left);
                 char* t       = allocTemp();
-                appendTAC(createTAC(TAC_NEG, operand, NULL, t));
+                appendTAC(createTAC(node->data.binop.op == 'u' ? TAC_NEG : TAC_NOT,
+                                    operand, NULL, t));
                 freeTemp(operand);
                 free(operand);
                 return t;
             }
+
+            /* && and || take this ordinary path too: both operands are
+             * evaluated, then one instruction combines them.  This is EAGER
+             * evaluation, not C's short-circuit, and it is a deliberate choice.
+             * Short-circuit code needs a label in the middle of an expression,
+             * so a temporary would have to stay live across that label, and the
+             * code generator relies on no temporary ever doing that (see
+             * tempReadAhead in codegen.c).  The cost: in  f() && g()  both
+             * calls always run, and  n != 0 && x / n  divides even when n is 0.
+             * That is observable only when an operand has a side effect or can
+             * trap, and it is documented in the README as a known limitation. */
 
             /* Limitation: a variable operand is returned by NAME and read when
              * the operation runs, so in `g + f()` a global g is read AFTER the
@@ -463,11 +555,18 @@ static void generateTACStmt(ASTNode* node) {
             break;
         }
 
+        case NODE_SWITCH:
+            generateTACSwitch(node);
+            break;
+
         case NODE_BREAK:
         case NODE_CONTINUE:
-            /* Jump to the innermost loop's exit (break) or next-iteration
-             * label (continue): whatever is on top of the stack.  semantic.c
-             * has already guaranteed the stack is not empty. */
+            /* Jump to the innermost loop's or switch's exit (break) or the
+             * innermost loop's next-iteration label (continue): whatever is on
+             * top of the stack.  A switch pushes its own exit label but copies
+             * the enclosing loop's continue label, so continue inside a switch
+             * still continues the loop.  semantic.c has already guaranteed
+             * that the label needed exists. */
             appendTAC(createTAC(TAC_GOTO, node->type == NODE_BREAK
                                     ? breakLabels[loopTop - 1]
                                     : continueLabels[loopTop - 1],
@@ -1155,6 +1254,13 @@ static TACList optimizePass(TACList* in) {
             char val[24];
             snprintf(val, sizeof val, "%d", (int)-atol(a1));
             n = createTAC(TAC_ASSIGN, val, NULL, c->result);
+            optStats.constFold++;
+            changesThisPass++;
+        }
+
+        /* --- constant folding of logical NOT: t0 = !5 -> t0 = 0 --- */
+        if (!n && c->op == TAC_NOT && isConstantNumber(a1)) {
+            n = createTAC(TAC_ASSIGN, atol(a1) == 0 ? "1" : "0", NULL, c->result);
             optStats.constFold++;
             changesThisPass++;
         }

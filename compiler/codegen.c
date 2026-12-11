@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: codegen.c   —   Phase 6 — MIPS code generation
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -17,8 +17,9 @@
  *
  * CREDITS
  *   Parts 1-3 (register cache, addressing, frame layout) from the CST-405 course starter code.
- *   Array addressing, instruction selection, the calling sequence and
- *   the peephole hookup: Alissa Head.
+ *   Array addressing, instruction selection (including the 0/1
+ *   normalization for && || !), the calling sequence and the peephole
+ *   hookup: Alissa Head.
  * ========================================================================= */
 
 /* ============================================================================
@@ -607,6 +608,7 @@ static void peepholeAndWrite(FILE* tmp, const char* filename) {
         trace("    dead register writes      %4d\n", peepStats.deadWrite);
         trace("    jumps to next removed     %4d\n", peepStats.jumpToNext);
         trace("    jumps threaded            %4d\n", peepStats.jumpThread);
+        trace("    compare+branch fused      %4d\n", peepStats.branchFuse);
         trace("    MIPS instructions  %d -> %d\n", peepStats.linesBefore, peepStats.linesAfter);
     } else {
         peepStats.linesBefore = peepStats.linesAfter = countInstructions(lines, n);
@@ -759,6 +761,45 @@ void generateMIPSFromTAC(const char* filename) {
                     flushAtBranch("before branch", i->next);
                     fprintf(out, "    %s $t%d, %s\n",
                             i->op == TAC_IF_FALSE ? "beqz" : "bnez", a, i->arg2);
+                    break;
+                }
+
+                /* LOGICAL OPERATORS.  MIPS `and` and `or` are BITWISE:
+                 * 2 & 1 is 0, but 2 && 1 must be 1.  So && first normalizes
+                 * each operand to 0 or 1 with sne (set if not equal to zero)
+                 * and only then combines them.  || needs no normalizing
+                 * before the or (any non-zero bit survives an or), only after
+                 * it, so the result is exactly 0 or 1. */
+                case TAC_AND: {
+                    int a = operandReg(i->arg1);
+                    int b = operandReg(i->arg2);
+                    int d = defReg(i->result);
+                    int s = getReg("#norm", 0, 0);
+                    fprintf(out, "    sne  $t%d, $t%d, $zero      # normalize %s to 0/1\n",
+                            s, a, i->arg1);
+                    fprintf(out, "    sne  $t%d, $t%d, $zero      # normalize %s to 0/1\n",
+                            d, b, i->arg2);
+                    fprintf(out, "    and  $t%d, $t%d, $t%d      # %s = %s && %s\n",
+                            d, s, d, i->result, i->arg1, i->arg2);
+                    releaseReg(s);
+                    break;
+                }
+
+                case TAC_OR: {
+                    int a = operandReg(i->arg1);
+                    int b = operandReg(i->arg2);
+                    int d = defReg(i->result);
+                    fprintf(out, "    or   $t%d, $t%d, $t%d\n", d, a, b);
+                    fprintf(out, "    sne  $t%d, $t%d, $zero      # %s = %s || %s\n",
+                            d, d, i->result, i->arg1, i->arg2);
+                    break;
+                }
+
+                case TAC_NOT: {
+                    int a = operandReg(i->arg1);
+                    int d = defReg(i->result);
+                    fprintf(out, "    seq  $t%d, $t%d, $zero      # %s = !%s\n",
+                            d, a, i->result, i->arg1);
                     break;
                 }
 
