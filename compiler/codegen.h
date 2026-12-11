@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: codegen.h   —   Phase 6 — MIPS code generation
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT

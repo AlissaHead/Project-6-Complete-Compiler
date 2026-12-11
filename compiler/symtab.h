@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: symtab.h   —   Phases 3 & 6 — Symbol table / storage map
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
