@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: ast.h   —   Phase 2 — Syntax analysis (the tree it builds)
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -16,7 +16,8 @@
  *   The node kinds and fields that parser.y fills in and later phases read.
  *
  * CREDITS
- *   Node layout from the CST-405 course starter code; Project 3 nodes: Alissa Head.
+ *   Node layout from the CST-405 course starter code; Project 3-5 nodes
+ *   (including SWITCH and CASE): Alissa Head.
  * ========================================================================= */
 
 #ifndef AST_H
@@ -51,6 +52,8 @@ typedef enum {
     NODE_FOR,         /* for (init; c; update) s */
     NODE_BREAK,       /* break;    leaves the innermost loop */
     NODE_CONTINUE,    /* continue; starts the innermost loop's next iteration */
+    NODE_SWITCH,      /* switch (e) { clauses } */
+    NODE_CASE,        /* one clause: case N:  or  default: */
 } NodeType;
 
 /* AST NODE STRUCTURE
@@ -157,6 +160,20 @@ typedef struct ASTNode {
             struct ASTNode* update;     /* an ASSIGN, run after each iteration */
             struct ASTNode* body;
         } loop;
+
+        /* switch (NODE_SWITCH) */
+        struct {
+            struct ASTNode* expr;       /* the controlling expression */
+            struct ASTNode* clauses;    /* first NODE_CASE, in source order */
+        } switchstmt;
+
+        /* one clause (NODE_CASE).  A clause list is linked through next. */
+        struct {
+            int   value;                /* the case constant (unused for default) */
+            int   isDefault;
+            struct ASTNode* body;       /* NULL for an empty body: it falls through */
+            struct ASTNode* next;
+        } caseclause;
     } data;
 } ASTNode;
 
@@ -187,6 +204,9 @@ ASTNode* createWhile(ASTNode* cond, ASTNode* body);
 ASTNode* createFor(ASTNode* init, ASTNode* cond, ASTNode* update, ASTNode* body);
 ASTNode* createBreak(void);
 ASTNode* createContinue(void);
+ASTNode* createSwitch(ASTNode* expr, ASTNode* clauses);
+ASTNode* createCase(int value, int isDefault, ASTNode* body);
+ASTNode* createCaseList(ASTNode* list, ASTNode* clause);       /* Append; list may be NULL */
 
 /* Array nodes.  There is no createArrayParam: an array parameter has no
  * size and reserves no elements, so it is a NODE_PARAM with isArray set. */

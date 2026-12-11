@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: scanner.l   —   Phase 1 — Lexical analysis
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -18,6 +18,7 @@
  * CREDITS
  *   Reference scanner from the CST-405 course starter code.
  *   Project 3 tokens, lexical-error count and unterminated-comment rule: Alissa Head.
+ *   Project 5 tokens (&&, ||, !, and ':' for case labels): Alissa Head.
  * ========================================================================= */
 
 %{
@@ -109,9 +110,6 @@ static void trackPosition(const char* text, int len) {
 "break"         { return BREAK; }
 "continue"      { return CONTINUE; }
 
-    /* Reserved for a later milestone.  They have no grammar rule yet, so using
-     * one is a syntax error that names the keyword, instead of the word
-     * silently becoming a variable that a later milestone would then break. */
 "switch"        { return SWITCH; }
 "case"          { return CASE; }
 "default"       { return DEFAULT; }
@@ -144,9 +142,18 @@ static void trackPosition(const char* text, int len) {
 "<"             { return '<'; }
 ">"             { return '>'; }
 
+    /* Logical operators.  "!" alone is NOT; "!=" above is the longer match,
+     * so a != b is never scanned as  a ! = b.  A single "&" or "|" is not an
+     * operator in this language and falls through to the unknown-character
+     * rule, a lexical error. */
+"&&"            { return AND; }
+"||"            { return OR; }
+"!"             { return '!'; }
+
 "="             { return '='; }
 
 ";"             { return ';'; }
+":"             { return ':'; }
 ","             { return ','; }
 "("             { return '('; }
 ")"             { return ')'; }

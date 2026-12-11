@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: parser.y   —   Phase 2 — Syntax analysis
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -18,7 +18,8 @@
  * CREDITS
  *   Prologue (%union, %token, precedence table, yyerror) from the CST-405 course starter code.
  *   Grammar rules, semantic actions and error productions, including the
- *   loop rules: Alissa Head.
+ *   loop rules, the logical operators, the dangling-else resolution and
+ *   the switch rules: Alissa Head.
  * ========================================================================= */
 
 %{
@@ -101,12 +102,12 @@ static int  endsStatement(int tok);
 %token INT "int" VOID "void" PRINT "print" RETURN "return"
 %token IF "if" ELSE "else"
 %token LE "<=" GE ">=" EQ "==" NE "!="
+%token AND "&&" OR "||"
 
 /* Loop keywords (Project 4) */
 %token WHILE "while" FOR "for" BREAK "break" CONTINUE "continue"
 
-/* Reserved for a later milestone: the scanner returns them, but no rule uses
- * them yet, so `int switch;` is a syntax error that names the keyword. */
+/* switch (Project 5) */
 %token SWITCH "switch" CASE "case" DEFAULT "default"
 
 /* Track each token's source line (set in scanner.l) so that a node can record
@@ -118,6 +119,8 @@ static int  endsStatement(int tok);
 %type <node> stmt_list stmt block decl assign expr print_stmt return_stmt
 %type <node> if_stmt func_call args arg_list
 %type <node> while_stmt for_stmt for_assign for_cond jump_stmt
+%type <node> switch_stmt case_list case_clause opt_stmt_list
+%type <num>  case_value
 
 /* OPERATOR PRECEDENCE AND ASSOCIATIVITY
  * Listed from lowest to highest precedence.
@@ -131,14 +134,25 @@ static int  endsStatement(int tok);
  *   precedence (%prec LOWER_THAN_ELSE) than the ELSE token, so
  *   when bison sees ELSE it shifts (attaches it to the inner if)
  *   rather than reducing (closing the outer if first).
+ *
+ *   THE ORDER OF THESE TWO LINES IS THE WHOLE FIX.  Precedence is
+ *   positional: a later line binds tighter.  Swapped, the else-less rule
+ *   outranks ELSE, bison always reduces, the if-else rule can never be
+ *   used ("rule useless in parser due to conflicts"), and every `else` in
+ *   every program becomes a syntax error.  Removed, bison reports a
+ *   shift/reduce conflict and shifts by default: the same result, but a
+ *   warning nobody reads hides the next real conflict.
  */
 %precedence LOWER_THAN_ELSE
 %precedence ELSE
+%left OR                          /* a || b && c  is  a || (b && c) */
+%left AND
 %left EQ NE                       /* binds looser than the orderings, as in C */
 %left '<' '>' LE GE
 %left '+' '-'
 %left '*' '/'
-%precedence UMINUS                   /* -2 * 3 is (-2) * 3; see the rule's comment */
+%precedence UMINUS                /* -2 * 3 is (-2) * 3; see the rule's comment */
+%precedence '!'                   /* !a == b is (!a) == b, as in C */
 
 %%
 
@@ -155,8 +169,8 @@ static int  endsStatement(int tok);
  *     block       ->  '{' '}'  |  '{' stmt_list '}'
  *     stmt_list   ->  stmt  |  stmt_list stmt
  *     stmt        ->  decl  |  assign  |  print_stmt  |  return_stmt
- *                  |  if_stmt  |  while_stmt  |  for_stmt  |  jump_stmt
- *                  |  block  |  func_call ';'  |  error ';'
+ *                  |  if_stmt  |  while_stmt  |  for_stmt  |  switch_stmt
+ *                  |  jump_stmt  |  block  |  func_call ';'  |  error ';'
  *     decl        ->  'int' ID ';'  |  'int' ID '=' expr ';'
  *                  |  'int' ID '[' NUM ']' ';'
  *     assign      ->  ID '=' expr ';'  |  ID '[' expr ']' '=' expr ';'
@@ -166,11 +180,15 @@ static int  endsStatement(int tok);
  *     for_stmt    ->  'for' '(' for_assign ';' for_cond ';' for_assign ')' stmt
  *     for_assign  ->  (empty)  |  ID '=' expr  |  ID '[' expr ']' '=' expr
  *     for_cond    ->  (empty)  |  expr
+ *     switch_stmt ->  'switch' '(' expr ')' '{' case_list '}'
+ *     case_list   ->  (empty)  |  case_list case_clause
+ *     case_clause ->  'case' ['-'] NUM ':' opt_stmt_list  |  'default' ':' opt_stmt_list
  *     jump_stmt   ->  'break' ';'  |  'continue' ';'
  *     expr        ->  NUM  |  ID  |  ID '[' expr ']'  |  func_call
  *                  |  expr ('+' | '-' | '*' | '/') expr
  *                  |  expr ('<' | '>' | '<=' | '>=' | '==' | '!=') expr
- *                  |  '-' expr  |  '(' expr ')'
+ *                  |  expr ('&&' | '||') expr
+ *                  |  '-' expr  |  '!' expr  |  '(' expr ')'
  *     func_call   ->  ID '(' args ')'
  *     args        ->  (empty)  |  arg_list
  *     arg_list    ->  expr  |  arg_list ',' expr
@@ -301,6 +319,7 @@ stmt:
     | if_stmt           { $$ = $1; }
     | while_stmt        { $$ = $1; }
     | for_stmt          { $$ = $1; }
+    | switch_stmt       { $$ = $1; }
     | jump_stmt         { $$ = $1; }
     | block             { $$ = $1; }
     | func_call ';'     { $$ = $1; }            /* called for its effect */
@@ -442,6 +461,43 @@ jump_stmt:
         { MISSING_SEMI("missing ';' after continue"); $$ = NULL; }
     ;
 
+/* -- SWITCH -> NODE_SWITCH with a list of NODE_CASE ----------------------
+ *   switch (expr) { case 1: ...  case 2: ...  default: ... }
+ * Clauses are kept in SOURCE ORDER by appending at the tail (createCaseList).
+ * Prepending would be shorter, but it reverses the clauses, and fall-through
+ * then runs into the case written ABOVE instead of the one below.
+ *
+ * Case values are integer literals, optionally negative, never expressions:
+ * the compiler must know every value at compile time to check for duplicates
+ * and to be ABLE to choose a jump table.  A body may be empty
+ * (case 4: case 5: ...), which is how grouped cases fall through. */
+switch_stmt:
+    SWITCH '(' expr ')' '{' case_list '}'
+        { $$ = createSwitch($3, $6); $$->lineno = @1.first_line; }
+    ;
+
+case_list:
+    %empty                      { $$ = NULL; }
+    | case_list case_clause     { $$ = createCaseList($1, $2); }
+    ;
+
+case_clause:
+    CASE case_value ':' opt_stmt_list
+        { $$ = createCase($2, 0, $4); $$->lineno = @1.first_line; }
+    | DEFAULT ':' opt_stmt_list
+        { $$ = createCase(0, 1, $3);  $$->lineno = @1.first_line; }
+    ;
+
+case_value:
+    NUM                         { $$ = $1; }
+    | '-' NUM                   { $$ = -$2; }
+    ;
+
+opt_stmt_list:
+    %empty                      { $$ = NULL; }
+    | stmt_list                 { $$ = $1; }
+    ;
+
 /* -- EXPRESSIONS --------------------------------------------------------
  *   NUM, ID              leaves of the tree
  *   expr '+' expr        the starter operator; left associative
@@ -457,7 +513,12 @@ jump_stmt:
  *   '(' expr ')'         no node of its own: parentheses only steer the
  *                        parse, so we pass the inner tree straight up
  *   ID '[' expr ']'      an array element -> NODE_ARRAY_INDEX
- *   func_call            a call used for its value -> NODE_FUNC_CALL */
+ *   func_call            a call used for its value -> NODE_FUNC_CALL
+ *   expr && expr         logical operators -> NODE_BINOP with op '&', '|',
+ *   expr || expr         and '!' (no right operand).  Any non-zero operand
+ *   '!' expr             counts as true, and the result is exactly 1 or 0.
+ *                        Both operands of && and || are always evaluated:
+ *                        see the short-circuit note in tac.c. */
 expr:
     NUM                 { $$ = createNum($1); }
     | ID                { $$ = createVar($1); $$->lineno = @1.first_line; free($1); }
@@ -473,7 +534,10 @@ expr:
     | expr GE expr      { $$ = createBinOp('G', $1, $3); }
     | expr EQ expr      { $$ = createBinOp('E', $1, $3); }
     | expr NE expr      { $$ = createBinOp('N', $1, $3); }
+    | expr AND expr     { $$ = createBinOp('&', $1, $3); }
+    | expr OR expr      { $$ = createBinOp('|', $1, $3); }
     | '-' expr %prec UMINUS { $$ = createBinOp('u', $2, NULL); }
+    | '!' expr          { $$ = createBinOp('!', $2, NULL); }
     | '(' expr ')'      { $$ = $2; }
     /* an operator with nothing after it:  y = 5 + ;  */
     | expr '+' error    { diagnose("expected a value after '+'");  yyerrok; $$ = $1; }
@@ -581,7 +645,8 @@ static void diagnose(const char* fmt, ...) {
 static int endsStatement(int tok) {
     return tok == INT || tok == VOID || tok == PRINT || tok == RETURN ||
            tok == IF  || tok == ID   || tok == '{'   || tok == '}'    ||
-           tok == WHILE || tok == FOR || tok == BREAK || tok == CONTINUE || tok == YYEOF;
+           tok == WHILE || tok == FOR || tok == BREAK || tok == CONTINUE ||
+           tok == SWITCH || tok == CASE || tok == DEFAULT || tok == YYEOF;
 }
 
 /* Called by Bison the moment it detects a mistake. */

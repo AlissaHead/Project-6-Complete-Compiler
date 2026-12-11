@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 4  ·  Loops and Optimization
+ * CST-405  ·  Project 5  ·  Logic and Decisions
  * FILE: ast.c   —   Phase 2 — Syntax analysis (the tree it builds)
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -205,6 +205,34 @@ ASTNode* createFor(ASTNode* init, ASTNode* cond, ASTNode* update, ASTNode* body)
 ASTNode* createBreak(void)    { return newNode(NODE_BREAK); }
 ASTNode* createContinue(void) { return newNode(NODE_CONTINUE); }
 
+/* Create a switch; clauses is the head of a NODE_CASE list (NULL if empty) */
+ASTNode* createSwitch(ASTNode* expr, ASTNode* clauses) {
+    ASTNode* node = newNode(NODE_SWITCH);
+    node->data.switchstmt.expr    = expr;
+    node->data.switchstmt.clauses = clauses;
+    return node;
+}
+
+/* Create one clause.  value is ignored for default; body NULL = empty */
+ASTNode* createCase(int value, int isDefault, ASTNode* body) {
+    ASTNode* node = newNode(NODE_CASE);
+    node->data.caseclause.value     = value;
+    node->data.caseclause.isDefault = isDefault;
+    node->data.caseclause.body      = body;
+    node->data.caseclause.next      = NULL;
+    return node;
+}
+
+/* Append a clause at the TAIL, keeping source order: fall-through runs into
+ * the clause written below, so the order is part of the meaning. */
+ASTNode* createCaseList(ASTNode* list, ASTNode* clause) {
+    if (!list) return clause;
+    ASTNode* tail = list;
+    while (tail->data.caseclause.next) tail = tail->data.caseclause.next;
+    tail->data.caseclause.next = clause;
+    return list;
+}
+
 /* Create an array declaration.  The size is stored exactly as written, even
  * if it is nonsense: rejecting int a[0] is semantic.c's job, with a line
  * number, not the parser's. */
@@ -244,6 +272,8 @@ const char* opText(char op) {
         case 'G': return ">=";
         case 'E': return "==";
         case 'N': return "!=";
+        case '&': return "&&";
+        case '|': return "||";
         default:
             buf[0] = op;
             buf[1] = '\0';
@@ -365,6 +395,18 @@ void printAST(ASTNode* node, int level) {
             break;
         case NODE_CONTINUE:
             printf("CONTINUE\n");
+            break;
+        case NODE_SWITCH:
+            printf("SWITCH\n");
+            printAST(node->data.switchstmt.expr, level + 1);
+            for (ASTNode* c = node->data.switchstmt.clauses; c; c = c->data.caseclause.next)
+                printAST(c, level + 1);
+            break;
+        case NODE_CASE:
+            if (node->data.caseclause.isDefault) printf("DEFAULT\n");
+            else                                 printf("CASE %d\n", node->data.caseclause.value);
+            if (node->data.caseclause.body) printAST(node->data.caseclause.body, level + 1);
+            else { indent(level + 1); printf("(empty: falls through)\n"); }
             break;
         default:
             printf("UNKNOWN NODE TYPE %d\n", node->type);
