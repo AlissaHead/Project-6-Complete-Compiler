@@ -10,6 +10,10 @@
 #               inside a loop counts once per iteration.
 #
 # Baseline:  the same compiler with every optimization off (-O0 -nopeep).
+#            A different baseline can be given as the second argument, to
+#            isolate one optimization, e.g.
+#                ./benchmarks/measure.sh benchmarks/decisions.cm -nofuse
+#            measures only what compare-and-branch fusion buys.
 # Optimized: the default build (TAC optimizer + peephole).
 #
 # SPIM 8 has no statistics option, so instructions are counted with its
@@ -25,6 +29,7 @@
 # ============================================================================
 cd "$(dirname "$0")/.." || exit 1
 SRC=${1:-benchmarks/hot_loop.cm}
+BASE=${2:--O0 -nopeep}
 RUNS=3
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -67,13 +72,13 @@ measure() {   # measure LABEL FLAGS...
 }
 
 declare -A TAC MIPS EXEC SPREAD OUT RUNS_OF
-measure unoptimized -O0 -nopeep
+measure unoptimized $BASE
 measure optimized
 
 pct() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f%%", (a - b) * 100 / a }'; }
 
 echo "Benchmark : $SRC"
-echo "Baseline  : -O0 -nopeep (no TAC optimizer, no peephole)"
+echo "Baseline  : $BASE   (the 'Unoptimized' column below)"
 echo "Output    : unoptimized [${OUT[unoptimized]}]  optimized [${OUT[optimized]}]"
 echo "SPIM startup instructions subtracted: $STARTUP"
 echo

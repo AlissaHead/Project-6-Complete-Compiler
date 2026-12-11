@@ -7,6 +7,8 @@
 #   make unittest   unit tests for the TAC optimizer and the peephole pass
 #   make check      both of the above
 #   make bench      measure optimized vs unoptimized on benchmarks/hot_loop.cm
+#   make bench-fuse measure compare-and-branch fusion on benchmarks/decisions.cm
+#   make grammar-report   bison -v report: proof the grammar has no conflicts
 #   make clean      remove everything that `make` produced
 #
 # The two generated files are worth knowing about:
@@ -91,4 +93,14 @@ clean:
 bench: $(TARGET)
 	@bash benchmarks/measure.sh
 
-.PHONY: all clean test unittest check bench
+# What compare-and-branch fusion alone buys (Project 5): default vs -nofuse
+# on the decision-heavy benchmark
+bench-fuse: $(TARGET)
+	@bash benchmarks/measure.sh benchmarks/decisions.cm -nofuse
+
+# Write the bison report (parser.output) to show the grammar has no conflicts
+grammar-report:
+	bison -v -d -o parser.tab.c parser.y && echo "parser.output written" && \
+	  (grep -i conflict parser.output || echo "no conflicts")
+
+.PHONY: all clean test unittest check bench bench-fuse grammar-report
