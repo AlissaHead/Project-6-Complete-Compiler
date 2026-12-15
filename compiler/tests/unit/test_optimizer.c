@@ -322,6 +322,54 @@ int main(void) {
     check("logical operators on constants fold to exactly 1 or 0",
           LINES("FUNC_BEGIN main", "PRINT 1", "PRINT 0", "PRINT 1", "RETURN 0", "FUNC_END main"));
 
+    /* ---------------- Topic 6 fixes ------------------------------------- */
+    initTAC();
+    E(TAC_FUNC_BEGIN, NULL, NULL, "f");
+    E(TAC_PARAM, "int", NULL, "a");
+    E(TAC_MUL, "a", "1", "t0");              /* t0 = a * 1  ->  t0 = a */
+    E(TAC_MUL, "t0", "1", "t0");             /* t0 = t0 * 1 ->  t0 = t0, a no-op */
+    E(TAC_RETURN, "t0", NULL, NULL);
+    E(TAC_FUNC_END, NULL, NULL, "f");
+    check("a self-copy (t0 = t0) is removed and the optimizer settles",
+          LINES("FUNC_BEGIN f", "PARAM int a", "RETURN a", "FUNC_END f"));
+
+    initTAC();
+    E(TAC_FUNC_BEGIN, NULL, NULL, "f");
+    E(TAC_PARAM, "int", NULL, "a");
+    E(TAC_ADD, "a", "2", "t0");              /* dead: t0 is overwritten below  */
+    E(TAC_ADD, "a", "3", "t0");              /* before anything reads it       */
+    E(TAC_RETURN, "t0", NULL, NULL);
+    E(TAC_FUNC_END, NULL, NULL, "f");
+    check("a recycled temporary overwritten before it is read is dead",
+          LINES("FUNC_BEGIN f", "PARAM int a", "t0 = a + 3", "RETURN t0", "FUNC_END f"));
+
+    initTAC();
+    E(TAC_FUNC_BEGIN, NULL, NULL, "f");
+    E(TAC_PARAM, "int", NULL, "a");
+    E(TAC_ADD, "a", "2", "t0");              /* LIVE: the branch can skip the  */
+    E(TAC_IF_FALSE, "a", "L0", NULL);        /* overwrite and reach PRINT t0   */
+    E(TAC_ADD, "a", "3", "t0");
+    E(TAC_LABEL, NULL, NULL, "L0");
+    E(TAC_PRINT, "t0", NULL, NULL);
+    E(TAC_RETURN, "0", NULL, NULL);
+    E(TAC_FUNC_END, NULL, NULL, "f");
+    check("an overwrite behind a branch does not make the value dead",
+          LINES("FUNC_BEGIN f", "PARAM int a", "t0 = a + 2", "IF_FALSE a GOTO L0",
+                "t0 = a + 3", "L0:", "PRINT t0", "RETURN 0", "FUNC_END f"));
+
+    initTAC();                               /* ONE pass only: the whole chain */
+    maxOptPasses = 1;                        /* must go at once, which needs   */
+    E(TAC_FUNC_BEGIN, NULL, NULL, "f");      /* the backward walk              */
+    E(TAC_PARAM, "int", NULL, "a");
+    E(TAC_ADD, "a", "1", "t1");
+    E(TAC_MUL, "t1", "2", "t2");
+    E(TAC_SUB, "t2", "4", "t3");             /* t3 is never read */
+    E(TAC_RETURN, "a", NULL, NULL);
+    E(TAC_FUNC_END, NULL, NULL, "f");
+    check("a chain of dead values is removed in a single pass",
+          LINES("FUNC_BEGIN f", "PARAM int a", "RETURN a", "FUNC_END f"));
+    maxOptPasses = 20;
+
     printf("\n  %d case(s), %d failure(s)\n", cases, failures);
     return failures ? 1 : 0;
 }

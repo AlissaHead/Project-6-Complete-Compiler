@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: tac.c   —   Phases 4 & 5 — Intermediate code and optimization
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -20,7 +20,8 @@
  *   Temporary allocation and list handling from the CST-405 course starter code.
  *   AST -> TAC translation (including loop lowering, the break/continue
  *   label stack, the logical operators and switch lowering) and the
- *   optimizer: Alissa Head.
+ *   optimizer: Alissa Head.  Project 6: the self-copy fix and the
+ *   overwrite rule in isReadLater, both found by the benchmarks.
  * ========================================================================= */
 
 #include <stdio.h>
@@ -34,6 +35,8 @@ TACList tacList;
 TACList optimizedList;
 TempAllocator tempAlloc;
 
+/* Reset both TAC lists and the temporary allocator.  Called once per
+ * compilation (and once per case by the unit tests). */
 void initTAC() {
     tacList.head = NULL;
     tacList.tail = NULL;
@@ -51,12 +54,10 @@ void initTAC() {
     trace("TAC: Temporary allocator initialized\n");
 }
 
-char* newTemp() {
-    char* temp = malloc(10);
-    sprintf(temp, "t%d", tacList.tempCount++);
-    return temp;
-}
-
+/* Return the NAME of a free temporary ("t3"), reusing one released by
+ * freeTemp when possible.  Reuse keeps the temporaries few, so most of them
+ * fit in the register cache; the price is that one name holds unrelated
+ * values over time, which isReadLater has to allow for. */
 char* allocTemp() {
     int tempNum;
 
@@ -86,6 +87,8 @@ char* newLabel() {
     return label;
 }
 
+/* Give a temporary back to the allocator once its value has been used.
+ * Safe to call with any operand: non-temporaries are ignored. */
 void freeTemp(char* temp) {
     /* Callers pass any operand, so this must test the WHOLE name.  Checking
      * only the first letter would treat the variable `total` as temporary
@@ -104,43 +107,27 @@ void freeTemp(char* temp) {
     }
 }
 
-
-void printTempAllocatorState() {
-    trace("\n┌──────────────────────────────────────────────────────────┐\n");
-    trace("│ TEMPORARY ALLOCATOR STATISTICS                           │\n");
-    trace("├──────────────────────────────────────────────────────────┤\n");
-    trace("│ Total temporaries used:      %3d                         │\n", tempAlloc.maxUsed);
-    trace("│ Currently allocated:         %3d                         │\n",
-           tempAlloc.maxUsed - tempAlloc.freeCount);
-    trace("│ Available for reuse:         %3d                         │\n", tempAlloc.freeCount);
-    trace("└──────────────────────────────────────────────────────────┘\n\n");
-}
-
+/* Make one TAC instruction.  The operand strings are COPIED, so callers may
+ * pass temporaries and buffers they free or reuse afterwards. */
 TACInstr* createTAC(TACOp op, char* arg1, char* arg2, char* result) {
     TACInstr* instr = malloc(sizeof(TACInstr));
     instr->op = op;
     instr->arg1 = arg1 ? strdup(arg1) : NULL;
     instr->arg2 = arg2 ? strdup(arg2) : NULL;
     instr->result = result ? strdup(result) : NULL;
+    instr->removed = 0;
     instr->next = NULL;
     return instr;
 }
 
+/* Add an instruction to the end of the unoptimized program (O(1): the list
+ * keeps a tail pointer). */
 void appendTAC(TACInstr* instr) {
     if (!tacList.head) {
         tacList.head = tacList.tail = instr;
     } else {
         tacList.tail->next = instr;
         tacList.tail = instr;
-    }
-}
-
-void appendOptimizedTAC(TACInstr* instr) {
-    if (!optimizedList.head) {
-        optimizedList.head = optimizedList.tail = instr;
-    } else {
-        optimizedList.tail->next = instr;
-        optimizedList.tail = instr;
     }
 }
 
@@ -166,6 +153,7 @@ static char* breakLabels[MAX_LOOP_DEPTH];
 static char* continueLabels[MAX_LOOP_DEPTH];
 static int   loopTop = 0;
 
+/* Enter a loop: break now means exitLabel, continue means nextLabel. */
 static void pushLoop(char* exitLabel, char* nextLabel) {
     if (loopTop >= MAX_LOOP_DEPTH) {
         fprintf(stderr, "TAC ERROR: loops nested more than %d deep\n", MAX_LOOP_DEPTH);
@@ -202,6 +190,7 @@ static void popLoop(void) { loopTop--; }
  * __sw are reserved, so a program cannot clash with it. */
 static int switchCounter = 0;
 
+/* Lower one switch statement into TAC (layout described above). */
 static void generateTACSwitch(ASTNode* node) {
     char swName[32];
     snprintf(swName, sizeof swName, "__sw%d", switchCounter++);
@@ -638,6 +627,9 @@ static int definesFunction(ASTNode* node) {
     return 0;
 }
 
+/* Phase 4 entry point: translate the whole checked AST into tacList.  A
+ * program of functions is lowered declaration by declaration; a bare list
+ * of statements (the Project 2 form) becomes the body of an implicit main. */
 void generateTAC(ASTNode* node) {
     if (!node) return;
 
@@ -732,6 +724,7 @@ int countTAC(const TACList* list) {
     return n;
 }
 
+/* Print a TAC list, numbered, to the trace (silenced by -q). */
 static void dumpList(const TACList* list, const char* title) {
     char buf[1024];
     trace("%s\n", title);
@@ -754,6 +747,7 @@ void printOptimizedTAC(void) { dumpList(&optimizedList, "OPTIMIZED THREE-ADDRESS
 TACList* getOptimizedTAC(void) { return &optimizedList; }
 TACList* getUnoptimizedTAC(void) { return &tacList; }
 
+/* Write a TAC list to a .tac file, in the same format as dumpList. */
 static void saveList(const TACList* list, const char* filename, const char* banner) {
     FILE* f = fopen(filename, "w");
     if (!f) { fprintf(stderr, "Cannot write %s\n", filename); return; }
@@ -836,6 +830,9 @@ OptStats getOptStats(void) { return optStats; }
 
 static void clearFacts(void) { factCount = 0; }
 
+/* 
+ame has just been assigned: forget every fact about it, and every
+ * fact saying something else is a copy of it (that copy is now stale). */
 static void dropFactsAbout(const char* name) {
     for (int i = 0; i < factCount; i++) {
         if (strcmp(facts[i].name, name) == 0 ||
@@ -864,6 +861,11 @@ static void dropNonTempFacts(void) {
     }
 }
 
+/* Remember that 
+ame now holds alue (a literal if isConst, else the
+ * name it was copied from).  The strings are not copied: they belong to the
+ * instruction being emitted, which outlives the fact.  When the table is
+ * full the fact is simply not recorded, which only costs an optimization. */
 static void recordFact(const char* name, const char* value, int isConst) {
     dropFactsAbout(name);
     if (factCount >= MAX_FACTS) return;
@@ -873,6 +875,9 @@ static void recordFact(const char* name, const char* value, int isConst) {
     factCount++;
 }
 
+/* What is known about 
+ame?  Returns the constant or copy source, or
+ * NULL if nothing is known.  wantConst = 1 accepts only constants. */
 static const char* lookupFact(const char* name, int wantConst) {
     if (!name) return NULL;
     for (int i = 0; i < factCount; i++)
@@ -915,6 +920,7 @@ static int arg1IsValue(TACOp op) {
     }
 }
 
+/* The same question for arg2. */
 static int arg2IsValue(TACOp op) {
     switch (op) {
         case TAC_ADD: case TAC_SUB: case TAC_MUL: case TAC_DIV:
@@ -968,18 +974,55 @@ static char* foldConstants(TACOp op, const char* a1, const char* a2, int* folded
     return s;
 }
 
-/* Does `name` get read anywhere at or after instruction `from`, up to the end
- * of the function?  Temporaries and locals are private to one activation, so
- * a later function that reuses the same spelling is a different location.
- * A conservative liveness test: it stops being conservative only for
- * compiler temporaries, which is exactly where dead code piles up. */
+/* Does this instruction compute a new value into `result`?  (DECL, PARAM and
+ * ARRAY_DECL also use the field, but they name a location, not a write.) */
+static int writesResult(TACOp op) {
+    return mnemonicIsPure(op) || op == TAC_ASSIGN || op == TAC_DIV || op == TAC_CALL;
+}
+
+/* Is the value `name` holds just before `from` still needed?  Returns 1 if
+ * some later instruction might read it, 0 if it is certainly dead.
+ *
+ * The scan reads forward to the end of the function.  It answers "dead" in
+ * two cases: no later instruction reads the name at all, or the name is
+ * OVERWRITTEN before it is read, while the code is still straight-line.
+ *
+ * The second case matters because temporaries are recycled: t0 holds one
+ * value in one statement and an unrelated value in the next.  Without the
+ * overwrite rule, the next statement's read of ITS t0 made every earlier t0
+ * look live, so almost no dead temporary was ever removed (measured in
+ * Topic 6: 0.0% of a 76,000-instruction program).  It also made every test
+ * scan to the end of the function, O(n) per instruction; with the overwrite
+ * rule a scan in straight-line code usually stops within a statement or two.
+ * (A value never overwritten and never read still scans to the end: the
+ * worst case is still O(n) per test.)
+ *
+ * Why only while straight-line: once a label or a jump has been passed, the
+ * overwrite might sit on a path that is skipped.  In
+ *     t0 = x;  IF_FALSE c GOTO L1;  t0 = 5;  L1: PRINT t0
+ * the first t0 is still read when the branch is taken.  So after the first
+ * label, jump or return the scan stops trusting overwrites and only looks
+ * for reads, exactly as before.  The full answer needs a liveness analysis
+ * over the flow graph (see the README's limitations).
+ *
+ * Instructions already marked `removed` are skipped: they are about to be
+ * deleted, so their reads no longer keep anything alive. */
 static int isReadLater(TACInstr* from, const char* name) {
+    int straightLine = 1;
     for (TACInstr* c = from; c && c->op != TAC_FUNC_END; c = c->next) {
+        if (c->removed) continue;
         if (c->arg1 && strcmp(c->arg1, name) == 0) return 1;
         if (c->arg2 && strcmp(c->arg2, name) == 0) return 1;
         /* ARRAY_STORE reads its `result` field (the value being stored) */
         if (c->op == TAC_ARRAY_STORE && c->result && strcmp(c->result, name) == 0) return 1;
-        if (c->op == TAC_RETURN && c->arg1 && strcmp(c->arg1, name) == 0) return 1;
+
+        if (c->op == TAC_LABEL || c->op == TAC_GOTO || c->op == TAC_IF_FALSE ||
+            c->op == TAC_IF_TRUE || c->op == TAC_RETURN)
+            straightLine = 0;
+        /* The reads were checked first, so  t0 = t0 + 1  counts as a read. */
+        if (straightLine && writesResult(c->op) && c->result &&
+            strcmp(c->result, name) == 0)
+            return 0;
     }
     return 0;
 }
@@ -1012,15 +1055,6 @@ static int isDeclaredLocal(TACInstr* func, const char* name) {
         if (c->op == TAC_DECL && c->result && strcmp(c->result, name) == 0)
             return 1;
     return 0;
-}
-
-/* Does the function starting at `func` contain no labels (and therefore no
- * jump targets)?  In straight-line code "not read later in the listing" is
- * the same as "not read later at run time", which is what DSE relies on. */
-static int functionIsStraightLine(TACInstr* func) {
-    for (TACInstr* c = func->next; c && c->op != TAC_FUNC_END; c = c->next)
-        if (c->op == TAC_LABEL) return 0;
-    return 1;
 }
 
 /* Append helper for the passes below. */
@@ -1207,7 +1241,7 @@ static TACList optimizePass(TACList* in) {
             if (k)      { a1 = k; optStats.constProp++; changesThisPass++; }
             else {
                 const char* cp = lookupFact(a1, 0);        /* known copy?       */
-                if (cp) { a1 = cp; optStats.copyProp++;  changesThisPass++; }
+                if (cp && strcmp(cp, a1) != 0) { a1 = cp; optStats.copyProp++; changesThisPass++; }
             }
         }
         if (a2 && arg2IsValue(c->op) && !isConstantNumber(a2)) {
@@ -1215,7 +1249,7 @@ static TACList optimizePass(TACList* in) {
             if (k)      { a2 = k; optStats.constProp++; changesThisPass++; }
             else {
                 const char* cp = lookupFact(a2, 0);
-                if (cp) { a2 = cp; optStats.copyProp++;  changesThisPass++; }
+                if (cp && strcmp(cp, a2) != 0) { a2 = cp; optStats.copyProp++; changesThisPass++; }
             }
         }
 
@@ -1267,6 +1301,22 @@ static TACList optimizePass(TACList* in) {
 
         if (!n) n = createTAC(c->op, (char*)a1, (char*)a2, (char*)stored);
 
+        /* --- self-copy removal: x = x does nothing --------------------------
+         * Algebraic simplification creates these from  t0 = t0 * 1.  Left in
+         * place, one recorded "t0 is a copy of t0" and copy propagation then
+         * "replaced" t0 with t0 on every pass, counted it as a change, and
+         * the optimizer never reached a fixed point: it ran all 20 passes on
+         * every large program (found by the Topic 6 benchmarks).  Dropping
+         * the instruction keeps every existing fact, because x is unchanged. */
+        if (n->op == TAC_ASSIGN && n->arg1 && n->result && strcmp(n->arg1, n->result) == 0) {
+            optStats.algebraic++;
+            changesThisPass++;
+            free(n->arg1);
+            free(n->result);
+            free(n);
+            continue;
+        }
+
         if (!mid.head) mid.head = mid.tail = n;
         else { mid.tail->next = n; mid.tail = n; }
 
@@ -1293,40 +1343,87 @@ static TACList optimizePass(TACList* in) {
      * after the store).  In the starter language every variable is a local
      * of the implicit main() and there are no jumps, so after propagation
      * has replaced every read with its constant, the stores themselves
-     * become dead:   r = 6 ; PRINT 6   ->   PRINT 6 */
-    TACList out = { NULL, NULL, mid.tempCount, mid.labelCount };
-    TACInstr* func = NULL;          /* FUNC_BEGIN of the function we are in */
+     * become dead:   r = 6 ; PRINT 6   ->   PRINT 6
+ *
+ * WHY BACKWARD.  The instructions are judged LAST to FIRST, and each dead
+ * one is marked `removed` at once, so isReadLater no longer counts its
+ * reads.  In
+ *     t1 = a + 1;   t2 = t1 * 2;   t3 = t2 - 4;      (t3 never read)
+ * a forward walk keeps t1 (read by t2) and t2 (read by t3), drops only t3,
+ * and needs two more passes to finish the chain.  Walking backward drops t3,
+ * then t2, then t1, in one pass.  This is safe because every instruction
+ * after the one being judged is already final: the question is asked of the
+ * program as it will be once the dead code is gone.  (The Topic 6
+ * benchmarks found the forward version still finding one more link per pass
+ * at the 20-pass limit.) */
+    int count = 0;
+    for (TACInstr* c = mid.head; c; c = c->next) count++;
+    TACInstr** v    = malloc((count ? count : 1) * sizeof *v);
+    TACInstr** fn   = malloc((count ? count : 1) * sizeof *fn);  /* FUNC_BEGIN of v[i] */
+    int* straight   = malloc((count ? count : 1) * sizeof *straight);
+    TACInstr* func = NULL;
+    int k = 0;
     for (TACInstr* c = mid.head; c; c = c->next) {
         if (c->op == TAC_FUNC_BEGIN) func = c;
+        v[k] = c; fn[k] = func; k++;
+    }
 
+    /* straight[i]: the function containing v[i] has no labels, so "not read
+     * later in the listing" is the same as "not read later at run time",
+     * which dead STORE elimination relies on.  Computed once per function
+     * here; asking it per store rescanned the whole function every time and
+     * made the pass quadratic (found by the Topic 6 compile-time profile). */
+    for (int start = 0, sawLabel = 0, i = 0; i < count; i++) {
+        if (v[i]->op == TAC_FUNC_BEGIN) { start = i; sawLabel = 0; }
+        if (v[i]->op == TAC_LABEL) sawLabel = 1;
+        if (v[i]->op == TAC_FUNC_END || i == count - 1) {
+            for (int j = start; j <= i; j++) straight[j] = !sawLabel;
+            start = i + 1; sawLabel = 0;
+        }
+    }
+
+    for (int i = count - 1; i >= 0; i--) {
+        TACInstr* c = v[i];
         int eligible = mnemonicIsPure(c->op) ||
                        (c->op == TAC_ASSIGN && isTempName(c->result));
         if (eligible && c->result && !isReadLater(c->next, c->result)) {
+            c->removed = 1;
             optStats.deadCode++;
             changesThisPass++;
-            continue;   /* drop it */
-        }
-        if (c->op == TAC_ASSIGN && c->result && !isTempName(c->result) &&
-            func && functionIsStraightLine(func) &&
-            isDeclaredLocal(func, c->result) &&
-            !isReadLater(c->next, c->result)) {
+        } else if (c->op == TAC_ASSIGN && c->result && !isTempName(c->result) &&
+                   fn[i] && straight[i] &&
+                   !isReadLater(c->next, c->result) &&
+                   isDeclaredLocal(fn[i], c->result)) {   /* last: it scans */
+            c->removed = 1;
             optStats.deadStore++;
             changesThisPass++;
-            continue;   /* drop it */
         }
-        TACInstr* n = createTAC(c->op, c->arg1, c->arg2, c->result);
+    }
+
+    TACList out = { NULL, NULL, mid.tempCount, mid.labelCount };
+    for (int i = 0; i < count; i++) {
+        if (v[i]->removed) continue;
+        TACInstr* n = createTAC(v[i]->op, v[i]->arg1, v[i]->arg2, v[i]->result);
         if (!out.head) out.head = out.tail = n;
         else { out.tail->next = n; out.tail = n; }
     }
+    free(v);
+    free(fn);
+    free(straight);
     return out;
 }
 
-/* Pass limit.  20 is a safety net: every pass that changes something makes
- * the list strictly smaller or simpler, so a real fixed point arrives long
- * before it.  The -onepass flag sets it to 1, to show what a single pass
+/* Pass limit.  Every pass that changes something makes the list strictly
+ * smaller or simpler, so the loop always ends; the limit only bounds the
+ * time.  If it is ever reached, the code is still correct, just less
+ * optimized.  The -onepass flag sets it to 1, to show what a single pass
  * leaves behind. */
 int maxOptPasses = 20;
 
+/* Phase 5 entry point: on a copy of tacList, run the value pass and then the
+ * flow pass, repeatedly, until a round changes nothing (or maxOptPasses is
+ * reached), and leave the result in optimizedList.  tacList is left alone so
+ * the .tac file still shows what phase 4 produced. */
 void optimizeTAC(void) {
     memset(&optStats, 0, sizeof optStats);
     optStats.instructionsBefore = countTAC(&tacList);

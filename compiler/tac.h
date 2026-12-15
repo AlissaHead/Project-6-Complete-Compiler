@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: tac.h   —   Phases 4 & 5 — Intermediate code and optimization
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -93,6 +93,8 @@ typedef struct TACInstr {
     char* arg1;             /* First operand */
     char* arg2;             /* Second operand */
     char* result;           /* Result/destination */
+    int   removed;          /* Set by dead code elimination while it decides;
+                               liveness checks skip such instructions */
     struct TACInstr* next;  /* Linked list pointer */
 } TACInstr;
 
@@ -116,11 +118,9 @@ typedef struct {
 
 /* TAC GENERATION FUNCTIONS */
 void initTAC();                                                    /* Initialize TAC */
-char* newTemp();                                                   /* Generate new temp */
 char* allocTemp();                                                 /* Allocate temp with reuse */
 void freeTemp(char* temp);                                         /* Free temp */
 char* newLabel();                                                  /* Generate new label */
-void printTempAllocatorState();                                    /* Display stats */
 
 TACInstr* createTAC(TACOp op, char* arg1, char* arg2, char* result); /* Create TAC */
 void appendTAC(TACInstr* instr);                                  /* Add to list */
