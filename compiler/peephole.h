@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: peephole.h   —   Phase 6b — peephole optimization of MIPS assembly
  * -------------------------------------------------------------------------
  * PIPELINE

@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: peephole.c   —   Phase 6b — peephole optimization of MIPS assembly
  * -------------------------------------------------------------------------
  * codegen.c writes the assembly for a whole program into a temporary file,
@@ -73,6 +73,7 @@ static void stripComment(const char* s, char* out, size_t n) {
     out[i] = '\0';
 }
 
+/* Remove leading and trailing whitespace from s, in place. */
 static void trim(char* s) {
     char* p = s;
     while (isspace((unsigned char)*p)) p++;
@@ -81,6 +82,11 @@ static void trim(char* s) {
     while (len && isspace((unsigned char)s[len - 1])) s[--len] = '\0';
 }
 
+/* Split one line of assembly into an Ins: its kind (blank, directive, label
+ * or instruction), its opcode and up to three operands.  Comments are
+ * dropped.  Parsing does not judge the opcode: isKnown() decides later
+ * whether the rules understand it, and an unknown one is treated as
+ * "could read or write anything". */
 static void parseLine(const char* line, Ins* ins) {
     char buf[512];
     memset(ins, 0, sizeof *ins);
@@ -173,6 +179,9 @@ static const char* writtenReg(const Ins* in) {
     return NULL;
 }
 
+/* Returns 1 if instruction `in` might read register r, 0 only if it
+ * certainly does not.  An unrecognized instruction returns 1: wrongly
+ * answering "no" would let the dead-write rule delete a value still needed. */
 static int readsReg(const Ins* in, const char* r) {
     const char* op = in->op;
     if (!isKnown(in)) return 1;                          /* be conservative */
@@ -192,6 +201,8 @@ static int readsReg(const Ins* in, const char* r) {
     return 0;                                            /* jr, j, branches */
 }
 
+/* Returns 1 for any instruction that can transfer control (jump, branch,
+ * call or return); the window rules never look across one. */
 static int isControl(const Ins* in) {
     return !strcmp(in->op, "j") || !strcmp(in->op, "jr") || !strcmp(in->op, "jal") ||
            opIn(in->op, BRANCHES);
@@ -281,11 +292,14 @@ static int findLabelLine(char** lines, int n, const char* name) {
     return -1;
 }
 
+/* Replace line i with a copy of text. */
 static void replaceLine(char** lines, int i, const char* text) {
     free(lines[i]);
     lines[i] = strdup(text);
 }
 
+/* Delete line i by setting it to NULL.  The array is compacted only once,
+ * at the end, so line numbers stay valid while a sweep is running. */
 static void deleteLine(char** lines, int i) {
     free(lines[i]);
     lines[i] = NULL;
@@ -450,6 +464,9 @@ int countInstructions(char** lines, int n) {
     return c;
 }
 
+/* Entry point: sweep the n lines until a sweep changes nothing (at most 20),
+ * then squeeze out deleted lines.  Returns how many lines remain; the
+ * counts of what each rule did go into *st. */
 int peepholeOptimize(char** lines, int n, PeepStats* st) {
     memset(st, 0, sizeof *st);
     st->linesBefore = countInstructions(lines, n);

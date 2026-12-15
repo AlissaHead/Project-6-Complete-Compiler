@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: symtab.c   —   Phases 3 & 6 — Symbol table / storage map
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -88,6 +88,8 @@ void initSymTab(void) {
     locals.nextOffset = 0;   /* Offsets grow upward from $sp */
 }
 
+/* Give a local scalar the next free 4-byte slot in the frame.  Returns its
+ * offset from $sp, or -1 if the name is already declared in this function. */
 int addVar(char* name, char* type) {
     if (findIn(&locals, name)) return -1;          /* duplicate declaration */
 
@@ -99,6 +101,8 @@ int addVar(char* name, char* type) {
     return s->offset;
 }
 
+/* Give a local array size contiguous words in the frame.  Returns the offset
+ * of element 0, or -1 on a duplicate name. */
 int addArray(char* name, int size) {
     if (findIn(&locals, name)) return -1;
     if (size <= 0) size = 1;                       /* Defensive: never 0    */
@@ -111,6 +115,8 @@ int addArray(char* name, int size) {
     return s->offset;
 }
 
+/* An array parameter: its slot holds the caller's base ADDRESS (arrays are
+ * passed by reference), so it takes one word.  Returns the offset, or -1. */
 int addArrayParam(char* name) {
     if (findIn(&locals, name)) return -1;
 
@@ -123,6 +129,7 @@ int addArrayParam(char* name) {
     return s->offset;
 }
 
+/* Bytes of frame used so far; codegen sizes the activation record with it. */
 int getLocalBytes(void) {
     return locals.nextOffset;
 }
@@ -137,6 +144,8 @@ void initGlobalScope(void) {
     globalsReady       = 1;
 }
 
+/* Declare a global scalar.  Globals live at .data labels, so no offset is
+ * assigned.  Returns 0, or -1 on a duplicate name. */
 int addGlobalVar(char* name, char* type) {
     if (findIn(&globals, name)) return -1;
     Symbol* s   = appendTo(&globals, name, type);
@@ -144,6 +153,7 @@ int addGlobalVar(char* name, char* type) {
     return 0;
 }
 
+/* Declare a global array of size words.  Returns 0, or -1 on a duplicate. */
 int addGlobalArray(char* name, int size) {
     if (findIn(&globals, name)) return -1;
     if (size <= 0) size = 1;
@@ -172,32 +182,6 @@ Symbol* lookupSymbol(const char* name) {
     return NULL;
 }
 
-int getVarOffset(char* name) {
-    Symbol* s = lookupSymbol(name);
-    if (!s || s->isGlobal) return -1;             /* Globals have no offset */
-    return s->offset;
-}
-
-int getArraySize(char* name) {
-    Symbol* s = lookupSymbol(name);
-    if (!s || !s->isArray) return -1;
-    return s->arraySize;
-}
-
-int isVarDeclared(char* name) {
-    return lookupSymbol(name) != NULL;
-}
-
-int isArray(char* name) {
-    Symbol* s = lookupSymbol(name);
-    return s && s->isArray;
-}
-
-int isGlobalSymbol(char* name) {
-    Symbol* s = lookupSymbol(name);
-    return s && s->isGlobal;
-}
-
 /* ==========================================================================
  * TRACING — shown while compiling (pass -q to silence it)
  * ========================================================================*/
@@ -219,6 +203,7 @@ static void printOne(const Symbol* s) {
     }
 }
 
+/* Print both tables to the trace (silenced by -q). */
 void printSymTab(void) {
     trace("\n  ┌─ SYMBOL TABLE ─────────────────────────────────────────────┐\n");
 

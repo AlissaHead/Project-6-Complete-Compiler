@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: codegen.c   —   Phase 6 — MIPS code generation
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -85,6 +85,9 @@ static const char* funcLabel(const char* name) {
     return buf[which];
 }
 
+/* The .data label of a global: "g_" + its name.  The prefix keeps a global
+ * named, say, `main` or `L0` from colliding with a code label.  Returns a
+ * static buffer; two alternate so that two calls in one printf both work. */
 static const char* dataLabel(const char* name) {
     static char buf[2][MAX_VAR_NAME + 8];
     static int which = 0;
@@ -228,6 +231,8 @@ static int defReg(const char* name) {
     return r;
 }
 
+/* Forget what register r holds, WITHOUT writing it back.  Callers that need
+ * the value in memory must store it first (see flushAtBranch). */
 static void releaseReg(int r) {
     if (r < 0) return;
     regAlloc.regs[r].inUse      = 0;
@@ -292,7 +297,13 @@ static int tempReadAhead(TACInstr* from, const char* name) {
  * testing: copy propagation can rewrite `c = t3; ... print(c)` into
  * `print(t3)` past an if-branch, and on the fall-through path t3 IS still
  * needed.  (Calls keep using flushRegisters: in f(1) + g(2) the result of f
- * must survive the call to g.) */
+ * must survive the call to g.)
+ *
+ * KNOWN LIMITATION: every variable is written back and forgotten here, at
+ * every label and jump, because the generator has no liveness information
+ * across blocks.  A loop therefore reloads its variables on every iteration
+ * (see the spill and reload counts).  Lifting it needs the flow graph and a
+ * liveness analysis, and then a real register allocator. */
 static void flushAtBranch(const char* why, TACInstr* next) {
     for (int i = 0; i < NUM_TEMP_REGS; i++)
         if (regAlloc.regs[i].inUse && isTemp(regAlloc.regs[i].varName) &&
@@ -301,6 +312,7 @@ static void flushAtBranch(const char* why, TACInstr* next) {
     flushRegisters(why);
 }
 
+/* Print the register cache's spill and reload counts for the summary. */
 void printRegAllocStats(void) {
     printf("  Register spills (store to memory) : %d\n", regAlloc.spillCount);
     printf("  Register reloads (load from memory): %d\n", regAlloc.loadCount);
@@ -329,6 +341,9 @@ static void emitFrameAccess(const char* op, const char* reg, int offset, const c
     }
 }
 
+/* Load variable `name` from its home (a .data label for a global, a frame
+ * slot for a local) into $t<reg>.  A name with no storage is a compiler bug,
+ * not a program error, so it is reported as an internal error. */
 static void emitLoadHome(int reg, const char* name) {
     Symbol* s = lookupSymbol(name);
     if (!s) {
@@ -345,6 +360,7 @@ static void emitLoadHome(int reg, const char* name) {
     }
 }
 
+/* The reverse of emitLoadHome: store $t<reg> to the home of `name`. */
 static void emitStoreHome(int reg, const char* name) {
     Symbol* s = lookupSymbol(name);
     if (!s) {
@@ -384,7 +400,12 @@ static void emitArrayBase(const char* reg, Symbol* s) {
  *
  * The element address is base + index*4.  The multiply is a shift, because
  * the element width is a power of two.  The caller gives the register back
- * with releaseReg once the load or store has been written. */
+ * with releaseReg once the load or store has been written.
+ *
+ * KNOWN LIMITATION: no bounds check.  a[7] on an int a[5] reads or writes
+ * whatever lies two words past the array.  An array parameter does not know
+ * its length at all, so a check would first need the length passed with the
+ * array; then it costs one compare and one branch per subscript. */
 static int elementAddrReg(const char* array, const char* index) {
     Symbol* s = lookupSymbol(array);
     if (!s) {
@@ -474,6 +495,8 @@ static void emitAdjustSp(int delta, const char* why) {
     }
 }
 
+/* Function entry: reserve `size` bytes of activation record and save $ra in
+ * its top word, because any call inside the function will overwrite $ra. */
 static void emitPrologue(const char* name, int size) {
     fprintf(out, "\n# ==== function %s ====\n", name);
     fprintf(out, "%s:\n", funcLabel(name));
@@ -481,6 +504,8 @@ static void emitPrologue(const char* name, int size) {
     emitFrameAccess("sw", "$ra", size - 4, "save return address");
 }
 
+/* Function exit, reached by every RETURN: restore $ra, free the frame, and
+ * return.  main has no caller to return to, so it exits through syscall 10. */
 static void emitEpilogue(const char* name, int size) {
     fprintf(out, "%s__epilogue:\n", funcLabel(name));
     emitFrameAccess("lw", "$ra", size - 4, "restore return address");
@@ -585,6 +610,10 @@ static PeepStats peepStats;
 
 PeepStats getPeepStats(void) { return peepStats; }
 
+/* Read the finished assembly back from the scratch file, run the peephole
+ * pass over it (unless -nopeep), and write the result to `filename`.  The
+ * scratch file exists because the peephole pass needs the whole program as
+ * an array of lines, and the generator writes it one line at a time. */
 static void peepholeAndWrite(FILE* tmp, const char* filename) {
     /* read the generated assembly back, one malloc'd string per line */
     int cap = 256, n = 0;
@@ -622,6 +651,9 @@ static void peepholeAndWrite(FILE* tmp, const char* filename) {
     fclose(f);
 }
 
+/* Phase 6 entry point: translate the optimized TAC, one instruction at a
+ * time, into a MIPS file named `filename`.  Exits with status 1 on an
+ * internal error; the program's own errors were all caught by phases 1-3. */
 void generateMIPSFromTAC(const char* filename) {
     /* everything below writes to `out`, which is a scratch file until the
      * peephole pass has run (see PART 5) */

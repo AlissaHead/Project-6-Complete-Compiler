@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: semantic.c   —   Phase 3 — Semantic analysis
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -167,6 +167,9 @@ static void enterScope() {
     scopeDepth++;
 }
 
+/* Leave the innermost scope: its names stop being visible.  The unique
+ * spellings already written into the AST stay valid, which is why later
+ * phases never need the scope stack. */
 static void exitScope() {
     if (scopeDepth > 0) {
         /* Free variable names in this scope */
@@ -230,6 +233,8 @@ static int isReservedName(const char* name) {
     return 1;
 }
 
+/* Report a user name that collides with the compiler's generated names.
+ * A variable called t0 would silently share storage with temporary t0. */
 static void reportReserved(const char* name, int lineno) {
     fprintf(stderr, "\n╔════════════════════════════════════════════════════════════╗\n");
     fprintf(stderr, "║ SEMANTIC ERROR - Reserved Identifier                      ║\n");

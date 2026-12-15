@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: main.c   —   The driver — runs all six phases in order
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -91,6 +91,9 @@ static const char* phaseName[NUM_PHASES] = {
 static double phaseMs[NUM_PHASES];
 static clock_t phaseStart;
 
+/* Start timing phase n and print its banner (unless -q).  The time is CPU
+ * time from clock(), so it measures the compiler's own work, not how busy
+ * the machine was; the Topic 6 measurements rely on this. */
 static void beginPhase(int n) {
     phaseStart = clock();
     if (quiet) return;
@@ -98,6 +101,7 @@ static void beginPhase(int n) {
     printf("│ PHASE %-54s │\n", phaseName[n]);
     printf("└──────────────────────────────────────────────────────────────┘\n");
 }
+/* Stop timing phase n; the result goes into the summary's timing table. */
 static void endPhase(int n) {
     phaseMs[n] = 1000.0 * (double)(clock() - phaseStart) / CLOCKS_PER_SEC;
 }
@@ -111,6 +115,9 @@ static void deriveTacNames(const char* out, char* tac, char* opt) {
     snprintf(opt, 256, "%.*s.optimized.tac", (int)base, out);
 }
 
+/* Run the six phases in order.  If the front end (phases 1-3) reports any
+ * error, no code is generated.  Returns 0 if the program compiled, 1 if any
+ * error was found. */
 int main(int argc, char* argv[]) {
     if (argc < 3) {
         printf("Usage: %s <input.cm> <output.s> [-q] [-O0] [-onepass] [-nopeep] [-nofuse]\n", argv[0]);

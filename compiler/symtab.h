@@ -1,5 +1,5 @@
 /* =========================================================================
- * CST-405  ·  Project 5  ·  Logic and Decisions
+ * CST-405  ·  Project 6  ·  Complete Compiler
  * FILE: symtab.h   —   Phases 3 & 6 — Symbol table / storage map
  * -------------------------------------------------------------------------
  * THE PIPELINE, AND WHERE THIS FILE SITS IN IT
@@ -102,15 +102,10 @@ int addGlobalArray(char* name, int size);
 /* ===========================  LOOKUP  ==================================== */
 
 /* Resolve a name the way the language does: innermost scope first.
- * Returns NULL when the name is not declared anywhere. */
+ * Returns NULL when the name is not declared anywhere.  The Symbol it
+ * returns carries everything the code generator needs: isGlobal, offset,
+ * isArray and arraySize. */
 Symbol* lookupSymbol(const char* name);
-
-/* Convenience wrappers kept for readability at the call sites. */
-int getVarOffset(char* name);   /* Frame offset, or -1 if global/undeclared  */
-int getArraySize(char* name);   /* Element count, or -1 if not an array      */
-int isVarDeclared(char* name);  /* 1 if visible in local or global scope     */
-int isArray(char* name);        /* 1 if the name denotes an array            */
-int isGlobalSymbol(char* name); /* 1 if the name resolves to a global        */
 
 /* Total bytes of frame space handed out so far in the current function.
  * The code generator needs this to size the activation record. */
