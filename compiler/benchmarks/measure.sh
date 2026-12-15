@@ -40,9 +40,14 @@ command -v script >/dev/null || { echo "needs 'script' (util-linux)"; exit 1; }
 # Number of instructions SPIM executes for one .s file.  Each executed
 # instruction prints as "[0xADDRESS] ...".  The first one shares a line with
 # SPIM's "(spim)" prompt, so occurrences are counted rather than lines.
+#
+# -stext 8000000 enlarges SPIM's text segment from its 64 KB default.  A long
+# straight-line program does not fit in 64 KB: SPIM then runs off the end of
+# the loaded code and prints "Invalid address" forever.
+SPIM="spim -stext 8000000"
 executed() {
     { echo "load \"$1\""; echo "step 100000000"; echo "exit"; } |
-        script -qfc spim /dev/null 2>/dev/null | tr -d '\r' |
+        script -qfc "$SPIM" /dev/null 2>/dev/null | tr -d '\r' |
         grep -o '\[0x[0-9a-f]*\]' | wc -l
 }
 
@@ -62,7 +67,7 @@ measure() {   # measure LABEL FLAGS...
     report=$(./minicompiler "$SRC" "$TMP/$label.s" -q "$@") || { echo "compile failed"; exit 1; }
     TAC[$label]=$(echo "$report" | sed -n 's/.*TAC instructions *: *[0-9]* -> \([0-9]*\).*/\1/p')
     MIPS[$label]=$(echo "$report" | sed -n 's/.*peephole (MIPS) *: *[0-9]* -> \([0-9]*\).*/\1/p')
-    OUT[$label]=$(spim -file "$TMP/$label.s" | grep -v -e '^SPIM' -e '^Copyright' \
+    OUT[$label]=$(timeout 60 $SPIM -file "$TMP/$label.s" | grep -v -e '^SPIM' -e '^Copyright' \
                   -e '^All Rights' -e '^See the' -e '^Loaded' | tr '\n' ' ')
     local runs=""
     for r in $(seq $RUNS); do runs="$runs $(( $(executed "$TMP/$label.s") - STARTUP ))"; done

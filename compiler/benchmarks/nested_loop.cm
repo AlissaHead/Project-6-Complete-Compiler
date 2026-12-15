@@ -1,0 +1,17 @@
+/* Benchmark: hot nested loop (Topic 6, activity 1).
+ * The inner body runs 100 x 100 = 10,000 times, and it contains
+ * work the optimizer can remove: i * j * 1 + 0 and (2 * 3 - 6).
+ * Expected output: 24502500   ((0 + 1 + ... + 99) squared = 4950 squared) */
+int main() {
+    int i;
+    int j;
+    int s;
+    s = 0;
+    for (i = 0; i < 100; i = i + 1) {
+        for (j = 0; j < 100; j = j + 1) {
+            s = s + i * j * 1 + 0 - (2 * 3 - 6);
+        }
+    }
+    print(s);
+    return 0;
+}
