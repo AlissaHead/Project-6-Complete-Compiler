@@ -1,0 +1,52 @@
+$ make perf
+flex scanner.l
+gcc -g -Wall -c lex.yy.c
+gcc -g -Wall -c parser.tab.c
+gcc -g -Wall -o minicompiler lex.yy.o parser.tab.o main.o ast.o symtab.o semantic.o codegen.o tac.o peephole.o
+Benchmark : /tmp/tmp.4kv1yuwasD/straight_2000.cm
+Baseline  : -O0 -nopeep   (the 'Unoptimized' column below)
+Output    : unoptimized [200 ]  optimized [200 ]
+SPIM startup instructions subtracted: 6
+
+Metric                                Unoptimized    Optimized  Reduction
+Code size: TAC instructions                  7632         2877      62.3%
+Code size: MIPS instructions                10299         3728      63.8%
+Work done: MIPS instructions executed        10297         3728      63.8%
+
+Executed-instruction runs:  unoptimized: 10297 10297 10297   optimized: 3728 3728 3728
+Spread across 3 runs:    unoptimized: 0   optimized: 0
+
+Benchmark : benchmarks/nested_loop.cm
+Baseline  : -O0 -nopeep   (the 'Unoptimized' column below)
+Output    : unoptimized [24502500 ]  optimized [24502500 ]
+SPIM startup instructions subtracted: 6
+
+Metric                                Unoptimized    Optimized  Reduction
+Code size: TAC instructions                    35           27      22.9%
+Code size: MIPS instructions                   59           43      27.1%
+Work done: MIPS instructions executed       271623       161621      40.5%
+
+Executed-instruction runs:  unoptimized: 271623 271623 271623   optimized: 161621 161621 161621
+Spread across 3 runs:    unoptimized: 0   optimized: 0
+
+Benchmark : benchmarks/recursion.cm
+Baseline  : -O0 -nopeep   (the 'Unoptimized' column below)
+Output    : unoptimized [2584 ]  optimized [2584 ]
+SPIM startup instructions subtracted: 6
+
+Metric                                Unoptimized    Optimized  Reduction
+Code size: TAC instructions                    23           21       8.7%
+Code size: MIPS instructions                   51           45      11.8%
+Work done: MIPS instructions executed       175590       171408       2.4%
+
+Executed-instruction runs:  unoptimized: 175590 175590 175590   optimized: 171408 171408 171408
+Spread across 3 runs:    unoptimized: 0   optimized: 0
+
+N        lex+parse       AST  semantic       TAC   optimize   codegen      TOTAL   spread
+1000          1.25      1.43      0.77      4.08       4.30      8.37      20.69      1.5
+2000          2.56      2.70      1.52      8.23       8.34     17.23      40.40      1.2
+4000          4.84      5.87      2.79     15.86      18.23     35.81      84.81      7.5
+8000         10.60     12.81      7.21     34.66      36.24     75.40     178.56      5.9
+16000        19.21     24.17     14.48     71.63      79.40    143.01     353.04     10.6
+32000        37.42     49.24     25.58    139.14     158.81    284.06     698.77     22.4
+(milliseconds; median of 3 runs; spread = max - min of the 3 totals)

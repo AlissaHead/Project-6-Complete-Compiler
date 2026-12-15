@@ -1,0 +1,42 @@
+$ ./minicompiler tests/t6_06_everything.cm everything.s -q
+
+╔══════════════════════════════════════════════════════════════╗
+║  COMPILATION SUCCESSFUL                                      ║
+╚══════════════════════════════════════════════════════════════╝
+  Assembly written to : everything.s
+  TAC listings        : everything.tac, everything.optimized.tac
+
+  Optimization
+    passes to fixed point : 2
+    TAC instructions      : 114 -> 106  (7.0% smaller)
+    peephole (MIPS)       : 202 -> 197 instructions
+
+  Code generation
+  Register spills (store to memory) : 19
+  Register reloads (load from memory): 19
+
+  Compilation time by phase
+    1. Lexical + syntax analysis      0.07 ms
+    2. AST construction               0.00 ms
+    3. Semantic analysis              0.03 ms
+    4. Intermediate code (TAC)        0.10 ms
+    5. Optimization                   0.14 ms
+    6. MIPS code generation           1.28 ms
+    TOTAL                             1.62 ms
+
+  Next step: run it.
+    spim -file everything.s        (or open everything.s in QtSPIM)
+
+
+$ spim -file everything.s
+SPIM Version 8.0 of January 8, 2010
+Copyright 1990-2010, James R. Larus.
+All Rights Reserved.
+See the file README for a full copyright notice.
+Loaded: /usr/lib/spim/exceptions.s
+120
+55
+30
+1
+45
+60

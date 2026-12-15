@@ -1,0 +1,5 @@
+$ make grammar-report
+bison -v -d -o parser.tab.c parser.y && echo "parser.output written" && \
+  (grep -i conflict parser.output || echo "no conflicts")
+parser.output written
+no conflicts

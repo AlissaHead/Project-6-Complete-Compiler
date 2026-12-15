@@ -1,127 +1,391 @@
-# CST-405 Project 5: Logic and Decisions
+# CST-405 Project 6: Complete Compiler
 
-**Author:** Alissa Head (worked alone, so every task below is mine)<br>
-**Course:** CST-405 Principles of Compiler Design, Topic 5 (due Dec 13, 2026)
+**Author:** Alissa Head (team of one, so every task below is mine)<br>
+**Course:** CST-405 Principles of Compiler Design, Topic 6 Benchmark (due Dec 20, 2026)<br>
+**Video:** https://youtu.be/P-D_8ExFZwE
 
-This project extends the Project 4 compiler with decisions: `if`, `if-else`,
-nested `if` with the dangling else resolved explicitly, the logical operators
-`&&`, `||` and `!`, and `switch` (the optional extension). It also adds one
-new optimization, measured before and after. The compiler takes a C-like
-language through six phases into MIPS assembly that runs in SPIM / QtSPIM.
+This is a complete compiler for a small C-like language, which I call
+C-minus here. It reads a `.cm` source file, runs it through six phases, and
+writes MIPS assembly that runs in the SPIM simulator. Project 6 adds no
+language features. It adds what lets someone else trust the compiler: this
+README, measurements of how fast the compiler is and how good its output is,
+and an honest list of what it cannot do. The measurements also found four
+problems in the optimizer that no test had caught, because the output was
+always correct. Fixing them made the optimizer remove 62% of the intermediate code of a
+straight-line program instead of 0.1%, and made the compiler 149 times
+faster on a 16,000-statement program (section 8.4).
 
 ```
-source.cm ──► scanner ──► parser ──► semantic ──► TAC ──► optimizer ──► codegen ──► peephole ──► source.s
-             (tokens)     (AST)      (verdict)   (.tac)  (.optimized.tac)  (MIPS)               (file)
+source.cm ─► scanner ─► parser ─► semantic ─► TAC ─► optimizer ─► codegen ─► peephole ─► source.s ─► SPIM
+            Phase 1    Phase 2    Phase 3    Phase 4   Phase 5     Phase 6
 ```
 
-### ▶ Video walkthrough
+## Contents
 
-[![Video: the compiler running, the dangling else, logic, switch, fusion and MIPS vs ARM](https://img.youtube.com/vi/l7qnUetOKHI/hqdefault.jpg)](https://youtu.be/l7qnUetOKHI)
-
-**Watch on YouTube: https://youtu.be/l7qnUetOKHI**
-
-**Companion documents:**
-[MIPS vs ARM comparison](docs/mips_vs_arm.md) ·
-[AST audit of four programs](docs/ast_audit.md)
+1. [What the compiler does](#1-what-the-compiler-does)
+2. [Requirements](#2-requirements)
+3. [Installation](#3-installation)
+4. [Usage](#4-usage)
+5. [Worked example](#5-worked-example)
+6. [The language, and its grammar in BNF](#6-the-language-and-its-grammar-in-bnf)
+7. [The six phases](#7-the-six-phases)
+8. [Performance](#8-performance)
+9. [Error handling](#9-error-handling)
+10. [Testing and the regression run](#10-testing-and-the-regression-run)
+11. [Design decisions](#11-design-decisions)
+12. [Known limitations](#12-known-limitations)
+13. [Cold-start README test](#13-cold-start-readme-test)
+14. [Project layout](#14-project-layout)
+15. [Contribution and credits](#15-contribution-and-credits)
 
 ---
 
-## 1. Quick start
+## 1. What the compiler does
 
-Everything builds and runs on Linux. On Windows I use **WSL (Ubuntu 24.04)**.
+`minicompiler` translates one C-minus source file into one MIPS assembly
+file. The language has:
+
+- `int` variables, one-dimensional `int` arrays, and global variables and arrays
+- functions returning `int` or `void`, with up to four parameters; arrays are passed by reference
+- recursion
+- `if` / `else`, `while`, `for`, `break`, `continue`, and `switch` with `case` / `default`
+- arithmetic (`+ - * /`, unary `-`), comparisons (`< > <= >= == !=`) and logic (`&& || !`)
+- `print(expr);`, which prints an integer and a newline
+- `//` and `/* */` comments
+
+The full grammar is in [section 6](#6-the-language-and-its-grammar-in-bnf).
+Each compile writes three files and prints a summary:
+
+| File | Contents |
+|---|---|
+| `out.s` | MIPS assembly for SPIM / QtSPIM. This is the program. |
+| `out.tac` | The three-address code (intermediate representation) before optimization |
+| `out.optimized.tac` | The three-address code the back end actually translated |
+
+Errors are reported with their line (and, for syntax errors, column), and
+the compiler exits with status 1. Successful compiles exit with status 0.
+
+---
+
+## 2. Requirements
+
+The compiler is built and run on Linux. On Windows, use WSL (Windows
+Subsystem for Linux), which is what I used. These are the exact versions it
+was built and measured with:
+
+| Tool | Version used | Needed for | Ubuntu package |
+|---|---|---|---|
+| Ubuntu (on WSL2) | 24.04.1 LTS, kernel 5.15.167.4-microsoft-standard-WSL2 | everything | |
+| GNU Make | 4.3 | building | `make` |
+| GCC | 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) | building | `gcc` |
+| Flex | 2.6.4 | building (Phase 1) | `flex` |
+| GNU Bison | 3.8.2 | building (Phase 2) | `bison` |
+| SPIM | 8.0 (January 8, 2010) | running the output | `spim` |
+| Python | 3.12.3 | benchmarks only (`make perf`) | `python3` |
+| `script` (util-linux) | 2.39.3 | benchmarks only (counts instructions) | `bsdutils`, preinstalled |
+
+**Version notes.** Bison must be **3.0 or newer**. The grammar uses
+`%precedence` and `%define parse.error verbose`, which Bison 2.x rejects.
+macOS ships Bison 2.3, so on a Mac install a newer one with Homebrew
+(`brew install bison`) and put it first on your `PATH`. Other versions of
+GCC, Flex and Make should work, but I have only tested the ones above.
+
+---
+
+## 3. Installation
+
+**Step 0, Windows only: install WSL.** Open PowerShell as Administrator and
+run `wsl --install -d Ubuntu-24.04`, restart, and open "Ubuntu" from the
+Start menu. Every command below is typed into that Ubuntu terminal, not into
+PowerShell.
+
+**Step 1: install the tools** (one time, asks for your Linux password):
 
 ```bash
-sudo apt install flex bison gcc make spim     # one time
-
-cd compiler
-make                  # build ./minicompiler
-make check            # unit tests + regression tests (all must PASS)
-make grammar-report   # bison -v: writes parser.output, proves 0 conflicts
-make bench            # all optimizations vs none, on benchmarks/hot_loop.cm
-make bench-fuse       # the new optimization alone, on benchmarks/decisions.cm
-
-./minicompiler tests/t5_15_readme_example.cm out.s      # full trace of all six phases
-./minicompiler tests/t5_15_readme_example.cm out.s -q   # quiet: errors + summary only
-spim -file out.s                                        # run the generated MIPS
+sudo apt update
+sudo apt install -y make gcc flex bison spim python3 git
 ```
 
-| Option     | Effect |
-|------------|--------|
-| `-q`       | Quiet. Prints only errors, warnings and the final summary. |
-| `-O0`      | Skips Phase 5 (TAC optimizer). The back end translates the raw TAC. |
-| `-onepass` | Stops the TAC optimizer after one pass, to show what a fixed point adds. |
-| `-nopeep`  | Skips the peephole pass over the generated MIPS. |
-| `-nofuse`  | Keeps the peephole pass but turns off compare-and-branch fusion (new in Project 5, used to measure it). |
+**Step 2: get the code.** The repository is private, so GitHub will ask you to sign in (use a personal access token as the password). If you have SSH keys set up with GitHub, `git clone git@github.com:AlissaHead/Project-6-Complete-Compiler.git` works too.
 
-Each compile writes `out.s`, `out.tac` (the IR before optimization) and
-`out.optimized.tac` (the IR the back end used). The exit status is **0** on
-success and **1** if any phase reports an error. Warnings don't change the
-exit status.
+```bash
+git clone https://github.com/AlissaHead/Project-6-Complete-Compiler.git
+cd Project-6-Complete-Compiler/compiler
+```
+
+**Step 3: build.**
+
+```bash
+make
+```
+
+This runs Bison, then Flex, then GCC, and ends with a line linking
+`minicompiler`. It should print no warnings. `make clean` removes everything
+`make` produced.
+
+**Step 4: check the build.**
+
+```bash
+make check
+```
+
+This takes a minute or two. The last lines must be:
+
+```
+  149 passed, 0 failed
+```
+
+and no line may start with `FAIL`. (Section 10 explains what it runs.)
 
 ---
 
-## 2. What this milestone adds
+## 4. Usage
 
-| Requirement | How | Test |
-|---|---|---|
-| `if` and `if-else` through all six phases | `IF_FALSE` to the else label, `GOTO` over it | `t5_01`, `t5_15` |
-| Nested `if`, at least three levels | four levels, every path taken once | `t5_06` |
-| Dangling else resolved explicitly, with no conflicts | `%prec LOWER_THAN_ELSE`; `bison -v` reports 0 conflicts | section 5 |
-| `if (a) if (b) X else Y` with all four combinations | expected output documented for both readings | `t5_07`, `t5_02` |
-| `&&`, `\|\|`, `!` with C truthiness, results exactly 0 or 1 | operands normalized with `sne`/`seq` | `t5_08`, `t5_03` |
-| `2 && 1` is 1 (not the bitwise `2 & 1 = 0`) | the same normalization | `t5_08` |
-| Logical precedence, demonstrated | `\|\|` < `&&` < `==` < … < `!` | `t5_09` |
-| README says whether `&&`/`\|\|` short-circuit, and why | they don't: eager evaluation, explained in section 6 | `t5_13` |
-| Warning for a compile-time-constant condition | `constantValue()` in `semantic.c` | `t5_14` (+ `.warn` file) |
-| AST audit of at least three non-trivial programs | four programs, node by node | [docs/ast_audit.md](docs/ast_audit.md) |
-| MIPS vs ARM comparison: listings, counts, file-by-file changes | one function, four listings | [docs/mips_vs_arm.md](docs/mips_vs_arm.md) |
-| One optimization beyond Project 4, measured | compare-and-branch fusion: **4.2%** fewer instructions executed | section 10 |
-| All Topic 2, 3 and 4 tests still pass | unchanged; 111 regression runs | section 14 |
+**Compile, then run:**
 
-**Optional extension claimed: `switch`**, with every rule the assignment
-lists:
+```bash
+./minicompiler <input.cm> <output.s> [options]
+spim -file <output.s>
+```
 
-| `switch` rule | How | Test |
-|---|---|---|
-| Controlling expression evaluated once | copied into a hidden variable `__swN` first | `t5_11` (`switch (next())` prints `1` once) |
-| Fall-through | bodies laid out in source order, with no jump between them | `t5_04`, `t5_11` |
-| `default` anywhere, tested last | dispatch jumps to it only after every case fails | `t5_11` (`g`) |
-| `break` leaves the switch, not the loop | the switch pushes its end label onto the break stack | `t5_12` |
-| `continue` inside a switch continues the enclosing loop | the switch inherits the loop's continue label | `t5_12` |
-| At most one `default` (semantic error) | `checkSwitch()` | `t5_20` |
-| No duplicate case values (semantic error) | `checkSwitch()` | `t5_20` |
-| Nested switches | each has its own label and `__swN` | `t5_05`, `t5_12` |
+For example, from the `compiler` directory:
 
-Earlier milestones' features are unchanged: arrays, functions, recursion,
-scope, activation records, `while`/`for`/`break`/`continue`, the TAC
-optimizer and the peephole optimizer.
+```bash
+./minicompiler tests/t6_06_everything.cm everything.s -q
+spim -file everything.s
+```
+
+SPIM first prints five lines of its own (its version, copyright, and
+`Loaded: /usr/lib/spim/exceptions.s`). The program's output follows.
+
+| Option | Effect |
+|---|---|
+| *(none)* | Full trace: tokens, AST, symbol table, TAC, optimizer passes, MIPS, timings. Useful for learning, long for big programs. |
+| `-q` | Quiet: only errors, warnings and the final summary. |
+| `-O0` | Skip Phase 5. The back end translates the raw TAC. |
+| `-onepass` | Stop the optimizer after one pass instead of at a fixed point. |
+| `-nopeep` | Skip the peephole pass over the MIPS. |
+| `-nofuse` | Keep the peephole pass, but don't fuse a comparison with its branch. |
+
+`-O0 -nopeep` together turn every optimization off. That is the baseline
+for all the measurements in section 8.
+
+**Writing your own program.** Save it with any extension (`.cm` by
+convention) and compile it the same way. A minimal program:
+
+```c
+int main() {
+    print(6 * 7);
+    return 0;
+}
+```
+
+Every program with functions needs an `int main()` with no parameters.
+Section 6 lists what the language accepts, and section 12 what it doesn't.
+A file with no functions at all (only declarations and statements) is also
+accepted: it becomes the body of an implicit `main`, which is how the
+Project 2 tests are written.
+
+**Large programs.** SPIM's default text segment is 64 KB, about 16,000
+instructions. If SPIM prints `Invalid address` repeatedly for a very long
+program, give it more room with `spim -stext 8000000 -file out.s`.
+`benchmarks/measure.sh` already does this.
+
+**Make targets.**
+
+| Command | What it does |
+|---|---|
+| `make` | Build `./minicompiler` |
+| `make check` | Unit tests and the full regression suite (section 10) |
+| `make fuzz` | 200 random programs, compiled in five modes and checked against `gcc` (`make fuzz FUZZ_N=600` for more) |
+| `make perf` | All of section 8: execution measurements on three benchmarks, then compile time at six sizes (a few minutes) |
+| `make compile-time` | Compile time only |
+| `make bench` | Optimized vs unoptimized on `benchmarks/hot_loop.cm` (Project 4) |
+| `make bench-fuse` | Compare-and-branch fusion alone, on `benchmarks/decisions.cm` (Project 5) |
+| `make grammar-report` | Bison's `-v` report; prints `no conflicts` |
+| `make clean` | Remove all build products |
 
 ---
 
-## 3. The language
+## 5. Worked example
 
-New and changed rules in **bold**:
+`tests/t6_06_everything.cm` uses every feature of the language in one
+program: a global array, array parameters, recursion, both loops, `if`,
+logical operators and `switch`.
+
+```c
+int table[5];
+
+int fact(int n) {
+    if (n <= 1) { return 1; }
+    return n * fact(n - 1);
+}
+int sumTo(int n) {
+    int i; int s;
+    s = 0;
+    for (i = 1; i <= n; i = i + 1) { s = s + i; }
+    return s;
+}
+int total(int a[], int n) {
+    int i; int s;
+    i = 0; s = 0;
+    while (i < n) { s = s + a[i]; i = i + 1; }
+    return s;
+}
+int classify(int x) {
+    switch (x) {
+        case 0: return 45;
+        case 1: return 46;
+        default: return 47;
+    }
+}
+int main() {
+    int i;
+    print(fact(5));                       /* 120 */
+    print(sumTo(10));                     /* 55  */
+    for (i = 0; i < 5; i = i + 1) { table[i] = i * i; }
+    print(total(table, 5));               /* 0+1+4+9+16 = 30 */
+    print(fact(3) > 5 && !(sumTo(3) == 7));/* 1 */
+    print(classify(0));                   /* 45 */
+    print(total(table, 5) * 2);           /* 60 */
+    return 0;
+}
+```
+
+**Compile it:**
 
 ```
-stmt         ->  decl | assign | print_stmt | return_stmt | if_stmt
-              |  while_stmt | for_stmt | jump_stmt | switch_stmt | block | func_call ';'
-if_stmt      ->  'if' '(' expr ')' stmt                 %prec LOWER_THAN_ELSE
-              |  'if' '(' expr ')' stmt 'else' stmt
-switch_stmt  ->  'switch' '(' expr ')' '{' case_list '}'
-case_list    ->  (empty) | case_list case_clause
-case_clause  ->  'case' case_value ':' opt_stmt_list
-              |  'default' ':' opt_stmt_list
-case_value   ->  NUM | '-' NUM                         (a constant, as in C)
-expr         ->  expr '||' expr | expr '&&' expr
-              |  expr ('==' | '!=') expr | expr ('<' | '>' | '<=' | '>=') expr
-              |  expr ('+' | '-') expr | expr ('*' | '/') expr
-              |  '-' expr | '!' expr | '(' expr ')' | NUM | ID | ID '[' expr ']' | func_call
+$ ./minicompiler tests/t6_06_everything.cm everything.s -q
+
+╔══════════════════════════════════════════════════════════════╗
+║  COMPILATION SUCCESSFUL                                      ║
+╚══════════════════════════════════════════════════════════════╝
+  Assembly written to : everything.s
+  TAC listings        : everything.tac, everything.optimized.tac
+
+  Optimization
+    passes to fixed point : 2
+    TAC instructions      : 114 -> 106  (7.0% smaller)
+    peephole (MIPS)       : 202 -> 197 instructions
+
+  Code generation
+  Register spills (store to memory) : 19
+  Register reloads (load from memory): 19
+
+  Compilation time by phase
+    1. Lexical + syntax analysis      0.07 ms
+    2. AST construction               0.00 ms
+    3. Semantic analysis              0.03 ms
+    4. Intermediate code (TAC)        0.14 ms
+    5. Optimization                   0.17 ms
+    6. MIPS code generation           1.38 ms
+    TOTAL                             1.80 ms
 ```
 
-The full grammar is documented at the top of `compiler/parser.y`.
+(The times will differ on your machine. Everything else should match.)
 
-**Order of operations**, loosest to tightest. Binary operators are
-left-associative:
+**Run it:**
+
+```
+$ spim -file everything.s
+SPIM Version 8.0 of January 8, 2010
+Copyright 1990-2010, James R. Larus.
+All Rights Reserved.
+See the file README for a full copyright notice.
+Loaded: /usr/lib/spim/exceptions.s
+120
+55
+30
+1
+45
+60
+```
+
+**Expected output: `120 55 30 1 45 60`, one number per line.**
+`fact(3) > 5 && !(sumTo(3) == 7)` is `6 > 5 && !(6 == 7)`, which is `1`.
+
+Leave out `-q` to watch every phase work on the same program: the tokens,
+the AST, the symbol table, the TAC before and after each optimizer pass, and
+the MIPS.
+
+---
+
+## 6. The language, and its grammar in BNF
+
+### Lexical rules (Phase 1, `scanner.l`)
+
+```
+<identifier> ::= <letter-or-_> { <letter-or-_> | <digit> }
+<number>     ::= <digit> { <digit> }                 (non-negative; '-' is an operator)
+keywords:      int void print return if else while for break continue switch case default
+operators:     + - * / < > <= >= == != && || ! =
+punctuation:   ; : , ( ) { } [ ]
+comments:      // to end of line,   /* ... */ (not nested)
+whitespace:    space, tab, CR, LF (ignored)
+```
+
+Any other character is a lexical error. So is a `/* ` comment that is never
+closed.
+
+### Grammar (Phase 2, `parser.y`)
+
+This is the grammar Bison is given, written in BNF. `ε` is the empty string.
+Error productions, which exist only to give better syntax-error messages,
+are left out.
+
+```bnf
+<program>       ::= <top-list>
+<top-list>      ::= <top-item> | <top-list> <top-item>
+<top-item>      ::= <func-def> | <stmt>
+
+<func-def>      ::= "int" <identifier> "(" <params> ")" <block>
+                  | "void" <identifier> "(" <params> ")" <block>
+<params>        ::= ε | "void" | <param-list>
+<param-list>    ::= <param> | <param-list> "," <param>
+<param>         ::= "int" <identifier> | "int" <identifier> "[" "]"
+
+<block>         ::= "{" "}" | "{" <stmt-list> "}"
+<stmt-list>     ::= <stmt> | <stmt-list> <stmt>
+<stmt>          ::= <decl> | <assign> | <print-stmt> | <return-stmt>
+                  | <if-stmt> | <while-stmt> | <for-stmt> | <switch-stmt>
+                  | <jump-stmt> | <block> | <func-call> ";"
+
+<decl>          ::= "int" <identifier> ";"
+                  | "int" <identifier> "=" <expr> ";"
+                  | "int" <identifier> "[" <number> "]" ";"
+<assign>        ::= <identifier> "=" <expr> ";"
+                  | <identifier> "[" <expr> "]" "=" <expr> ";"
+<print-stmt>    ::= "print" "(" <expr> ")" ";"
+<return-stmt>   ::= "return" <expr> ";" | "return" ";"
+
+<if-stmt>       ::= "if" "(" <expr> ")" <stmt>
+                  | "if" "(" <expr> ")" <stmt> "else" <stmt>
+<while-stmt>    ::= "while" "(" <expr> ")" <stmt>
+<for-stmt>      ::= "for" "(" <for-assign> ";" <for-cond> ";" <for-assign> ")" <stmt>
+<for-assign>    ::= ε | <identifier> "=" <expr> | <identifier> "[" <expr> "]" "=" <expr>
+<for-cond>      ::= ε | <expr>
+<jump-stmt>     ::= "break" ";" | "continue" ";"
+
+<switch-stmt>   ::= "switch" "(" <expr> ")" "{" <case-list> "}"
+<case-list>     ::= ε | <case-list> <case-clause>
+<case-clause>   ::= "case" <case-value> ":" <opt-stmt-list>
+                  | "default" ":" <opt-stmt-list>
+<case-value>    ::= <number> | "-" <number>
+<opt-stmt-list> ::= ε | <stmt-list>
+
+<expr>          ::= <number> | <identifier> | <identifier> "[" <expr> "]" | <func-call>
+                  | <expr> <binary-op> <expr>
+                  | "-" <expr> | "!" <expr> | "(" <expr> ")"
+<binary-op>     ::= "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">="
+                  | "+" | "-" | "*" | "/"
+<func-call>     ::= <identifier> "(" <args> ")"
+<args>          ::= ε | <arg-list>
+<arg-list>      ::= <expr> | <arg-list> "," <expr>
+```
+
+**Ambiguity is resolved by declarations, not by more rules.** The `<expr>`
+rules are ambiguous on their own. Bison's precedence table settles them,
+from loosest to tightest, all binary operators left-associative:
 
 | Level | Operators | Example |
 |---|---|---|
@@ -131,588 +395,512 @@ left-associative:
 | 4 | `<` `>` `<=` `>=` | `a + 1 < b * 2` is `(a + 1) < (b * 2)` |
 | 5 | `+` `-` | `10 - 4 - 3` is `(10 - 4) - 3` |
 | 6 | `*` `/` | `a + b * c` is `a + (b * c)` |
-| 7 | unary `-`, `!` | `!b == d` is `(!b) == d`; `!d + 1` is `(!d) + 1` |
+| 7 | unary `-`, `!` | `-2 * 3` is `(-2) * 3` |
 
-`t5_09` checks eight logical expressions, using parameters so the logic runs
-on the machine. Each one prints a different value if the grouping is wrong.
-For example, with `b = 0, d = 5`, `!b == d` prints 0, but would print 1 if
-`!` applied to `b == d`.
+The **dangling else** (`if (a) if (b) X; else Y;`) is resolved the C way:
+the `else` belongs to the nearest `if`. `parser.y` gives the `if` without an
+`else` the rank of a made-up token, `LOWER_THAN_ELSE`, which ranks below
+`ELSE`, so Bison shifts. `make grammar-report` shows **0 conflicts** (200
+LALR(1) states).
 
----
+### Rules the grammar can't express (Phase 3, `semantic.c`)
 
-## 4. A decision through the whole pipeline
+- Every name must be declared before it is used, and only once per scope. Inner blocks may shadow outer names.
+- A call must name a defined function and pass the right number of arguments. Functions may be called before their definition, because semantic analysis makes two passes.
+- At most four parameters. An array parameter must receive an array, and a scalar a scalar.
+- Array sizes must be positive. A scalar can't be subscripted, and an array can't be used as a value.
+- `return` must match the function's type, and an `int` function must return on every path.
+- `break` only inside a loop or a `switch`, and `continue` only inside a loop.
+- A `switch` may have one `default`, and no repeated `case` value.
+- There must be an `int main()` with no parameters, and it can't be called.
+- Names like `t0`, `t17` and `L3` are reserved, because the compiler generates them.
+- A condition that is always true or always false gets a **warning**, not an error.
 
-`tests/t5_15_readme_example.cm`:
-```c
-int sign(int a, int b) {
-    if (a > 0 && b > 0) return 1;
-    else if (!a || !b) return 0;
-    return -1;
-}
-/* main prints sign(3,4) sign(0,4) sign(-2,4) sign(3,0):  1 0 -1 0 */
-```
-
-**AST (Phase 2).** `else if` is just an `ELSE` whose statement is another `IF`:
-```
-IF
-  BINOP '&&'
-    BINOP '>'  (VAR a, NUM 0)
-    BINOP '>'  (VAR b, NUM 0)
-  RETURN NUM 1
-ELSE
-  IF
-    BINOP '||'
-      BINOP '!'  (VAR a)
-      BINOP '!'  (VAR b)
-    RETURN NUM 0
-RETURN  BINOP 'unary -' (NUM 1)
-```
-
-**TAC (Phase 4, after optimization).** An `if` is a test, an `IF_FALSE` to
-the else label, and a jump over the else. Here the optimizer removed the
-jumps, because `RETURN` never falls through:
-```
-    t0 = a > 0
-    t1 = b > 0
-    t2 = t0 && t1
-    IF_FALSE t2 GOTO L0       <- condition false: go to the else part
-    RETURN 1                  <- (the "GOTO L1" over the else was unreachable)
-L0:
-    t2 = !a
-    t1 = !b
-    t0 = t2 || t1
-    IF_FALSE t0 GOTO L2
-    RETURN 0
-L2:
-    RETURN -1
-```
-
-**MIPS (Phase 6):**
-```asm
-    lw   $t0, 0($sp)          # a
-    li   $t1, 0
-    sgt  $t2, $t0, $t1        # t0 = a > 0
-    lw   $t3, 4($sp)          # b
-    sgt  $t4, $t3, $t1        # t1 = b > 0
-    sne  $t6, $t2, $zero      # normalize t0 to 0/1
-    sne  $t5, $t4, $zero      # normalize t1 to 0/1
-    and  $t5, $t6, $t5        # t2 = t0 && t1
-    beqz $t5, L0
-    li   $v0, 1               # return 1
-    j    fn_sign__epilogue
-L0:
-    lw   $t0, 0($sp)          # a
-    seq  $t1, $t0, $zero      # t2 = !a
-    lw   $t2, 4($sp)          # b
-    seq  $t3, $t2, $zero      # t1 = !b
-    or   $t4, $t1, $t3
-    sne  $t4, $t4, $zero      # t0 = t2 || t1
-    beqz $t4, L2
-    li   $v0, 0               # return 0
-    j    fn_sign__epilogue
-L2:
-    li   $v0, -1              # return -1
-```
-
-**Lowering patterns:**
-```
-if (C) S                 if (C) S1 else S2           switch (E) { case 1: A  case 2: B  default: D }
-    t = C                    t = C                       __sw = E                 (evaluated ONCE)
-    IF_FALSE t GOTO Lend     IF_FALSE t GOTO Lelse       t = __sw == 1;  IF_TRUE t GOTO L1
-    S                        S1                          t = __sw == 2;  IF_TRUE t GOTO L2
-Lend:                        GOTO Lend                   GOTO Ld                  (or Lend if no default)
-                         Lelse:                      L1: A                        (no jump: falls into L2)
-                             S2                      L2: B
-                         Lend:                       Ld: D
-                                                     Lend:                    <- break jumps here
-```
+**Truth values.** As in C, any non-zero value is true. Every comparison and
+logical operator produces exactly 0 or 1. **`&&` and `||` evaluate both
+operands** (no short-circuit). Section 11 explains why, and
+`tests/t5_13_eager_evaluation.cm` shows the effect.
 
 ---
 
-## 5. The dangling else
+## 7. The six phases
 
-**The problem.** In `if (a) if (b) X; else Y;` the grammar allows two trees:
-the `else` can belong to the inner `if` or to the outer one. When the parser
-has read `if (a) if (b) X` and sees `else`, it can either **shift** the `else`
-(attach it to the inner `if`) or **reduce** `if (b) X` to a finished
-statement (which leaves the `else` for the outer `if`). That is a
-shift/reduce conflict.
+Each phase is in its own file, with a header comment saying what it receives
+and what it produces. Everything up to the end of Phase 5 is independent of
+the target machine. Only Phase 6 knows about MIPS.
 
-**The resolution.** C's rule is that `else` belongs to the nearest unmatched
-`if`, which means shift. I state that explicitly in `parser.y` instead of
-leaving it to Bison's default:
+| # | Phase | File(s) | Receives | Produces |
+|---|---|---|---|---|
+| 1 | Lexical analysis | `scanner.l` (Flex) | characters | tokens, with line and column |
+| 2 | Syntax analysis | `parser.y` (Bison), `ast.c`, `ast.h` | tokens | abstract syntax tree |
+| 3 | Semantic analysis | `semantic.c`, `semantic.h` | AST | the same AST with every name made unique, or errors |
+| 4 | Intermediate code | `tac.c`, `tac.h` (first half) | checked AST | three-address code (`out.tac`) |
+| 5 | Optimization | `tac.c` (second half) | TAC | smaller TAC (`out.optimized.tac`) |
+| 6 | Code generation | `codegen.c`, `symtab.c`, `peephole.c` | optimized TAC | MIPS assembly (`out.s`) |
 
-```yacc
-%precedence LOWER_THAN_ELSE      /* a made-up token, used only for its rank  */
-%precedence ELSE                 /* listed later, so it ranks higher         */
-...
-if_stmt: IF '(' expr ')' stmt  %prec LOWER_THAN_ELSE
-       | IF '(' expr ')' stmt ELSE stmt
-```
+`main.c` is the driver. It runs the phases in order, stops after the first
+phase that finds errors, and times every phase.
 
-The plain-`if` rule takes the rank of `LOWER_THAN_ELSE`. When the conflict
-comes up, Bison compares the rule's rank with the `ELSE` token's rank. The
-token ranks higher, so Bison shifts, and the conflict is resolved by a
-declared rule instead of reported.
+**Phase 1, lexical analysis (`scanner.l`).** Flex turns the regular
+expressions into a finite automaton. The scanner tracks the line and column
+of every token, so later errors can point at the exact spot. Unknown
+characters and unclosed comments are counted and reported. Scanning keeps
+going after them, so several errors are reported at once.
 
-**Evidence: `bison -v` is clean** (`make grammar-report`):
+**Phase 2, syntax analysis (`parser.y`, `ast.c`).** Bison builds an LALR(1)
+parser. Each grammar rule has an action that builds one AST node, so the
+tree is finished when parsing ends. Error productions recognize common
+mistakes, such as a missing `;` or an operator with nothing after it, and
+report them with a caret under the column. Parsing then recovers and
+continues.
 
-```
-$ bison -v -d -o parser.tab.c parser.y
-$ echo $?
-0
-$ grep -i conflict parser.output
-$                                  (no output: 0 conflicts, 200 states)
-```
+**Phase 3, semantic analysis (`semantic.c`).** Two passes over the AST. The
+first records every function's signature, so calls can come before
+definitions. The second walks each function with a stack of scopes. It
+checks every rule from section 6 and gives each local a unique internal name
+(for example, `x` declared in an inner block becomes `x.2`, which no source name can collide with because `.` is not allowed in identifiers). After that, later phases
+never need to know about scopes.
 
-I tested both ways the fix can go wrong:
+**Phase 4, intermediate code (`tac.c`).** The AST is lowered into a flat
+list of three-address instructions: `t0 = a + b`, `IF_FALSE t0 GOTO L1`,
+`L1:`, `t1 = CALL f, 2`, and so on. `if`, `while`, `for`, `switch`, `&&` and
+`||` all become the same few instructions: labels, jumps and conditional
+jumps. That is why the later phases don't need to know which construct they
+came from. A `break` / `continue` label stack handles nested loops and
+switches.
 
-| Variant | Bison says | Effect |
+**Phase 5, optimization (`tac.c`).** Value optimizations (algebraic
+simplification, constant folding, constant and copy propagation, dead code
+and dead store elimination) and flow optimizations (constant branches, jump
+threading, jump-to-next, unreachable code, unused labels) run repeatedly
+until a pass changes nothing. Each one enables others: folding a constant
+makes a branch constant, which makes code unreachable.
+
+**Phase 6, code generation (`codegen.c`, `symtab.c`, `peephole.c`).**
+`symtab.c` gives each local a slot in the function's activation record and
+each global a `.data` label. `codegen.c` translates one TAC instruction at a
+time. It uses a register cache: a value stays in a `$t` register until the
+register is needed or a label or jump is reached. Arguments go in `$a0`–`$a3`
+and results in `$v0`. Finally `peephole.c` rewrites the finished assembly
+through a sliding window: redundant loads and moves, dead writes, and fusing
+a comparison with its branch.
+
+---
+
+## 8. Performance
+
+Two different questions are measured here, with different tools:
+
+| | **Compilation time** (8.2) | **Execution time** (8.3) |
 |---|---|---|
-| **As written** | nothing | `else` binds to the nearest `if` |
-| `%prec` removed | `1 shift/reduce conflict` | Same behavior (Bison shifts by default), but a warning that's always there hides the next real conflict |
-| The two `%precedence` lines swapped | `rule useless in parser due to conflicts` on the if-else rule | Bison always reduces, so every `else` in every program is a syntax error |
+| Question | How fast is the **compiler**? | How good is the **code it emits**? |
+| Subject | `./minicompiler` itself | the `.s` file it writes |
+| Metric | CPU milliseconds per phase | MIPS instructions executed in SPIM |
+| Varies with | size of the input | the benchmark program |
 
-**Evidence: all four combinations run** (`t5_07`). `f(a, b)` runs
-`if (a) if (b) print(1); else print(2);`, and `main` prints -1 after each
-call:
+### 8.1 Method
 
-| a | b | Else on the inner `if` (C, and this compiler) | Else on the outer `if` |
+- **Hardware:** AMD Ryzen 7 5800H (8 cores, 16 threads), 7.4 GB RAM available to WSL2.
+- **Software:** Ubuntu 24.04.1 on WSL2, GCC 13.3.0 at `-g -Wall` (no `-O` flag), SPIM 8.0. All versions are in section 2.
+- **Compilation time** is CPU time from `clock()` around each phase in `main.c`. CPU time leaves out time spent waiting for other processes, so it measures the compiler's own work. The inputs are straight-line programs from `benchmarks/make_straight.py`: N assignment statements with a fixed random seed, so the same N gives the same program on every machine and only the size changes between rows.
+- **Execution time** is reported as **instructions executed**, not seconds. SPIM simulates the instruction set but not a pipeline or caches, so wall-clock time in SPIM measures my laptop, not the code. `benchmarks/measure.sh` single-steps the program in SPIM and counts every instruction, then subtracts SPIM's 6 startup instructions. The count is exact and repeatable.
+- **Baseline:** the same compiler and source with every optimization off (`-O0 -nopeep`), against the default (all optimizations on). Both builds must print the same output, and the script checks this.
+- **Repeats:** every measurement was taken **three times**. The tables show the spread.
+- **Reproduce everything** with `make perf`.
+
+### 8.2 Compilation time: how fast is the compiler?
+
+`make compile-time`, CPU milliseconds, median of 3 runs. Each row doubles
+the input. "Spread" is the largest minus the smallest of the three totals.
+
+| Statements | 1–2 Lex + parse | 2 AST | 3 Semantic | 4 TAC | 5 Optimize | 6 Codegen | **Total** | Spread |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 1.25 | 1.43 | 0.77 | 4.08 | 4.30 | 8.37 | **20.69** | 1.5 |
+| 2,000 | 2.56 | 2.70 | 1.52 | 8.23 | 8.34 | 17.23 | **40.40** | 1.2 |
+| 4,000 | 4.84 | 5.87 | 2.79 | 15.86 | 18.23 | 35.81 | **84.81** | 7.5 |
+| 8,000 | 10.60 | 12.81 | 7.21 | 34.66 | 36.24 | 75.40 | **178.56** | 5.9 |
+| 16,000 | 19.21 | 24.17 | 14.48 | 71.63 | 79.40 | 143.01 | **353.04** | 10.6 |
+| 32,000 | 37.42 | 49.24 | 25.58 | 139.14 | 158.81 | 284.06 | **698.77** | 22.4 |
+| **Growth, 1k → 32k (input ×32)** | ×29.9 | ×34.4 | ×33.2 | ×34.1 | **×36.9** | ×33.9 | ×33.8 | |
+
+The spread is under 9% of the total in every row, and about 3% from 8,000
+statements up. Each row is about twice the one before, so the trend is far
+larger than the noise.
+
+**Every phase is linear.** When the input grows 32 times, every phase's time
+grows 30 to 37 times. Fitting time ∝ nᵏ gives k = 1.02 for the whole
+compiler. That is what the theory predicts: Flex's automaton reads each
+character once, the LR parser does a bounded amount of work per token, and
+the AST walk, the TAC walk and the code generator each visit every node or
+instruction once.
+
+**The fastest-growing phase is optimization** (×36.9, k ≈ 1.04). It is the
+only phase with anything super-linear in it: `isReadLater()` scans forward
+from an instruction to decide whether its value is used, and in the worst
+case that scan runs to the end of the function (limitation 7). On these
+inputs the scan nearly always stops within a statement or two, so the
+effect is small.
+
+**It was not always linear.** The same measurement on the Project 5
+compiler, before the fixes in section 8.4:
+
+| Statements | Optimize (before) | Total (before) | Total (now) | Speedup |
+|---:|---:|---:|---:|---:|
+| 1,000 | 205.78 | 296.78 | 20.69 | ×14 |
+| 2,000 | 775.43 | 981.69 | 40.40 | ×24 |
+| 4,000 | 3,010.30 | 3,392.19 | 84.81 | ×40 |
+| 8,000 | 12,019.23 | 12,847.17 | 178.56 | ×72 |
+| 16,000 | 50,937.47 | 52,478.98 | 353.04 | **×149** |
+
+Then, the optimizer's time grew **about 4× per doubling** of the input
+(×247 over ×16, k = 1.99): it was **quadratic**, and at 16,000 statements it
+took 97% of the compile. The speedup itself grows with the input, which is
+the signature of removing a quadratic term.
+
+**Amdahl's law said where to look, and now says where not to.** Before, the
+optimizer was 97% of compile time, so no other phase could ever have made
+more than a 3% difference. Fixing it was the only change worth making. Now
+the largest phase is code generation, at 41% of the 32,000-statement compile.
+Making it infinitely fast would speed the compiler up by at most
+1 / (1 − 0.41) ≈ 1.7×. For programs of realistic size the whole compile
+takes **under 2 ms** (section 5), so further work on compile speed would not
+be worth it.
+
+### 8.3 Execution time: how good is the generated code?
+
+`make perf`, instructions executed in SPIM, baseline `-O0 -nopeep`:
+
+| Benchmark | Shape | Output | Unoptimized | Optimized | Reduction |
+|---|---|---|---|---|---|
+| `straight_2000` (generated) | straight-line: 2,000 assignments, no branches | `200` | 10,297 | 3,728 | **63.8%** |
+| `nested_loop.cm` | hot loop: 100 × 100 iterations | `24502500` | 271,623 | 161,621 | **40.5%** |
+| `recursion.cm` | call-heavy: `fib(18)`, 8,361 calls | `2584` | 175,590 | 171,408 | **2.4%** |
+| `t6_07_benchmark.cm` (supplied) | small nested loop: 100 × 3 | `30300` | 7,925 | 6,421 | **19.0%** |
+
+Spread across 3 runs: **0** for every number in this table. SPIM's count is
+deterministic, so even the 2.4% result is a real difference and not noise.
+The sources are in `benchmarks/` (and `tests/` for `t6_07`). The
+straight-line program is generated by `python3 benchmarks/make_straight.py
+2000`.
+
+**Code size and work done are different questions:**
+
+| Benchmark | TAC instructions | MIPS instructions (size) | MIPS executed (work) |
 |---|---|---|---|
-| 1 | 1 | `1` | `1` |
-| 1 | 0 | `2` | nothing |
-| 0 | 1 | nothing | `2` |
-| 0 | 0 | nothing | `2` |
-| **Output** | | **`1 -1 2 -1 -1 -1`** | `1 -1 -1 2 -1 2 -1` |
+| `straight_2000` | 7,632 → 2,877 (62.3%) | 10,299 → 3,728 (63.8%) | 10,297 → 3,728 (63.8%) |
+| `nested_loop` | 35 → 27 (22.9%) | 59 → 43 (27.1%) | 271,623 → 161,621 (40.5%) |
+| `recursion` | 23 → 21 (8.7%) | 51 → 45 (11.8%) | 175,590 → 171,408 (2.4%) |
+| `t6_07_benchmark` | 31 → 27 (12.9%) | 51 → 43 (15.7%) | 7,925 → 6,421 (19.0%) |
 
-Only the `a=1, b=1` row is the same under both readings, which is why a
-test that only tries "everything true" proves nothing. The AST audit shows
-the tree itself: `ELSE` is a child of the inner `IF`.
+- **Straight-line code** is where the optimizer is strongest. Every
+  statement runs exactly once, so code size and work done shrink by the same
+  amount. Most of the program is `x * 1`, `+ 0` and constant subexpressions
+  like `2 * 5`, which folding and propagation remove entirely.
+- **The hot loop** gains more in work done (40.5%) than in size (27.1%).
+  The instructions removed were *inside* the loop body, so each one counts
+  10,000 times.
+- **Recursion** gains little (2.4%), and that is the honest result. Most of
+  the executed instructions are the calling convention: saving `$ra`,
+  building and freeing the frame, passing the argument, and reloading `n`
+  after each call. None of the optimizations touch that. Inlining or a
+  smarter register allocator would.
+
+**Register traffic.** The compile summary counts the stores and reloads of
+variables the code generator had to emit: 6 and 7 for the hot loop, 3 and 5
+for `fib`. These are instructions in the listing, not executions. Most sit
+inside the loop or the function body, so they run on every iteration or
+call. They exist because every variable is written back at each label
+(limitation 5).
+
+### 8.4 What the measurements found, and what I fixed
+
+The first time I ran the benchmarks, several numbers looked wrong. Each
+one led to a problem in the optimizer. None of them made a program print
+the wrong answer, which is why 193 passing tests never noticed them:
+
+1. **The TAC of the straight-line program barely shrank** (0.1% at 2,000
+   statements, 0.0% at 20,000). The MIPS still
+   shrank, because the peephole pass cleaned up afterward, but Phase 5
+   itself did almost nothing. The cause was that temporaries are reused: `t0`
+   holds one value in one statement and an unrelated value in the next.
+   `isReadLater()` saw the next statement's read of *its* `t0` and decided
+   the earlier `t0` was still needed. So almost nothing was ever dead.
+   **Fix:** the scan now also stops when the name is *overwritten* before it
+   is read. That only holds in straight-line code: once the scan passes a
+   label or a jump, the overwrite might be skipped. So the rule turns off at
+   the first label, jump or return, and the old, conservative rule applies.
+   A unit test checks the case where it must not fire.
+2. **The optimizer always ran exactly 20 passes**, the safety limit, on
+   every straight-line benchmark. `t0 = t0 * 1` simplifies to `t0 = t0`. Copy propagation
+   then recorded "`t0` is a copy of `t0`" and, on every later pass,
+   "replaced" `t0` with `t0` and counted that as a change. So it never
+   reached a fixed point. **Fix:** a self-copy `x = x` is deleted, and a
+   substitution that changes nothing isn't counted.
+3. **After those two fixes, large programs *still* hit 20 passes**, and
+   each late pass removed exactly one instruction. Instrumenting the
+   optimizer showed why. Dead code elimination walked the list
+   **forward**. In `t1 = a + 1; t2 = t1 * 2; t3 = t2 - 4;` with `t3` never
+   read, it removed `t3`, but kept `t2`, because `t3` (not yet deleted)
+   read it. So each pass removed only one link of a dead chain. **Fix:**
+   walk **backward** and mark each dead instruction as it is found, so the
+   liveness check ignores it. Everything after the instruction being judged
+   is then already final, and the whole chain goes in one pass. Every
+   program now reaches a true fixed point in 2 or 3 passes.
+4. **The optimizer's time still grew about 4× per doubling of the
+   input.** For every store to a local variable, dead store elimination
+   asked "does this function contain any labels?" and answered by scanning
+   the whole function, so the pass was O(n²). **Fix:** compute the answer
+   once per function. Its time now doubles when the input doubles.
+
+Before and after, same method, same machine:
+
+| Measure | Before (Project 5 optimizer) | After | |
+|---|---:|---:|---|
+| `straight_2000`: TAC removed by Phase 5 | 0.1% | **62.3%** | the optimizer now does its job on straight-line code |
+| `straight_2000`: optimizer passes | 20 (the limit) | **3** (a true fixed point) | |
+| `straight_2000`: instructions executed, optimized | 4,108 | **3,728** | 9.3% fewer |
+| `nested_loop`: instructions executed, optimized | 171,621 | **161,621** | 5.8% fewer; reduction vs baseline 36.8% → 40.5% |
+| `recursion`: instructions executed, optimized | 171,408 | 171,408 | unchanged: nothing there was dead |
+| Compile time, 16,000 statements | 52,479 ms | **353 ms** | 149× faster |
+| Optimizer time when the input doubles | ×4 (quadratic) | **×2** (linear) | |
+
+The 3 runs of each compile-time number are in the tables of section 8.2.
+The full output of both runs is in
+[`docs/evidence/perf.txt`](docs/evidence/perf.txt) and
+[`docs/evidence/before_fix.txt`](docs/evidence/before_fix.txt).
+
+All four fixes are in `tac.c`. The first three have unit tests in
+`tests/unit/test_optimizer.c`, including the case where the overwrite rule
+must *not* fire, and a test that a dead chain disappears with the optimizer
+limited to one pass. All tests and the 600-program random test (section 10)
+pass after them.
 
 ---
 
-## 6. Logical operators
+## 9. Error handling
 
-**Truthiness.** As in C, any non-zero value is true and 0 is false, and
-every logical result is exactly 1 or 0. MIPS has `and` and `or`, but they are
-**bitwise**: `2 and 1` is `0`. So the code generator first normalizes each
-operand to 0/1 with "set if not equal to zero":
+Each phase catches a different kind of error. The full programs and outputs
+are in [`docs/evidence/errors.txt`](docs/evidence/errors.txt).
 
-| TAC | MIPS | Why |
-|---|---|---|
-| `d = a && b` | `sne $s, $a, $zero` / `sne $d, $b, $zero` / `and $d, $s, $d` | normalize both operands, then bitwise AND is logical AND |
-| `d = a \|\| b` | `or $d, $a, $b` / `sne $d, $d, $zero` | the OR of two values is non-zero exactly when either is, so one normalization at the end is enough |
-| `d = !a` | `seq $d, $a, $zero` | 1 if a is 0, else 0 |
-
-`t5_08` tests the full truth tables, plus `2 && 1` = 1, `2 && 4` = 1 (bitwise
-gives 0), `-3 || 0` = 1, `!!7` = 1 and `!(-1)` = 0. The TAC optimizer also
-folds logical operators on constants: `!5` becomes `0`, and a unit test
-checks `2 && 1` folds to `1`.
-
-**Do `&&` and `||` short-circuit? No. This compiler evaluates both operands
-(eager evaluation).** This is a deliberate choice, and it differs from C:
-
-- **Why.** Short-circuit code puts a label in the *middle* of an expression,
-  `t = a; IF_FALSE t GOTO Lskip; t = b; Lskip:`, so a temporary must stay
-  live across that label. The Project 4 code generator relies on the
-  opposite: at every label it writes back variables and drops temporaries
-  (`flushAtBranch` and `tempReadAhead` in `codegen.c`). That rule is what
-  makes the register cache correct, and random testing in Project 4 showed
-  how easy it is to break. Eager evaluation keeps every expression
-  label-free, so the rule still holds.
-- **The cost.** In `f() && g()`, both calls always run, and
-  `n != 0 && x / n` divides even when `n` is 0. `t5_13` documents this: it
-  prints `7 8 0 7 8 1` where C would print `7 0 7 1`.
-- **When it matters.** Only when the right operand has a side effect or can
-  fail. For pure operands, which is every case in the course tests, the
-  result is the same. The random tests compare against `gcc` using pure
-  operands for exactly this reason.
-- **The alternative, and what it would take.** Lower `a && b` in the TAC
-  generator as a small `if`: `t = 0; IF_FALSE a GOTO L; IF_FALSE b GOTO L;
-  t = 1; L:`. Here `t` is a *variable-like* temporary that is live across
-  `L`, so the code generator's flush would have to write such temporaries
-  back to the stack instead of dropping them. It's about 30 lines in two
-  files and the first thing I would add next (section 13).
-
----
-
-## 7. `switch`
-
-**Lowering (see the pattern in section 4).** The dispatch comes first, then
-the bodies:
-
-1. The controlling expression is computed **once** into a hidden local
-   `__swN` (N counts switches in the program, so nested switches don't share
-   one). `t5_11` calls `switch (next())` where `next()` prints 1. The output
-   shows `1` once, although the dispatch tests three cases.
-2. For each `case v`: `t = __swN == v; IF_TRUE t GOTO Lcase`.
-3. After the last test: `GOTO` the default's label, or the end if there is no
-   default. This is why a `default` written first is still tested last.
-4. The bodies, in source order, each with its label. There is no jump between
-   them, so **fall-through needs no code**: a body without `break` just
-   continues into the next one.
-5. `break` jumps to the end label. The switch pushes that label on the same
-   stack loops use, so the nearest enclosing switch *or* loop wins. A switch
-   has no "next iteration", so it pushes the enclosing loop's `continue`
-   label unchanged, and a `continue` inside a switch continues the loop
-   (`t5_12`).
-
-**Why a chain of comparisons and not a jump table.** A jump table is an
-array of label addresses indexed by `E - min`. It costs one bounds check and
-one indirect jump, however many cases there are, but its size is
-`max - min + 1`, so cases 1 and 1000 need 1000 entries. The compare chain is
-linear in the number of cases, works for any values, and needs no new TAC
-instructions. A real compiler picks per switch, using a table when the cases
-are dense. The case tests in the chain are what compare-and-branch fusion
-turns into single `beq` instructions (section 10).
-
-**Semantic checks.** Neither can be a grammar rule, because `case 1:` is
-grammatical however often it appears. `checkSwitch()` in `semantic.c` reports:
+**Lexical** (Phase 1). A character that isn't in the language, or a comment
+that never closes. `tests/t2_11_errors_lexical.cm` and
+`tests/t2_12_errors_unterminated_comment.cm`:
 
 ```
-  📍 Location: Line 11
-  ❌ Error: duplicate case value 1 (first used on line 10)
-  📍 Location: Line 13
-  ❌ Error: This switch already has a default (line 12)
+Lexical Error at line 8, column 6: unknown character '@'
+Lexical Error at line 10, column 9: unknown character '$'
+
+✗ Compilation stopped: 2 lexical error(s) — the scanner met characters that are not part of the language.
+```
+```
+Lexical Error at line 9, column 1: unterminated comment (missing the closing */)
 ```
 
-Each switch has its own scope for these checks, so a nested switch may reuse
-the outer one's values (`t5_20`). `break` is legal inside a loop *or* a switch,
-and `continue` only inside a loop (`t5_21`). A non-constant case label is a
-syntax error, because `case_value` only accepts a number (`t5_22`).
-
----
-
-## 8. Constant-condition warnings
-
-A condition that is a compile-time constant is almost always a mistake: one
-branch can never run. Semantic analysis evaluates conditions made only of
-constants. That covers numbers, `!`, unary `-`, arithmetic, comparisons,
-`&&` and `||`, with 32-bit wraparound, and it refuses to evaluate a division
-by zero. It then warns:
+**Syntax** (Phase 2). Tokens in an order no rule allows. The parser
+recovers after each one, so `tests/t3_30_errors_syntax.cm` gets all four
+errors in one run:
 
 ```
-Warning at line 14: the if condition is always false, so the then branch can never run
-Warning at line 15: the if condition is always true, so the else branch can never run
-Warning at line 16: the if condition is always true, so the test is pointless
-Warning at line 17: the loop condition is always false, so the loop body can never run
+Syntax Error at line 6, column 13: missing ';' after the assignment to an element of 'a'
+     6 |     a[0] = 1
+       |             ^
+Syntax Error at line 7, column 13: missing ';' after the return statement
+     7 |     return 0
+       |             ^
+Syntax Error at line 8, column 13: missing ';' after the declaration of array 'b'
+     8 |     int b[2]
+       |             ^
+Syntax Error at line 9, column 17: expected a value after '/'
+     9 |     print(a[0] / );
+       |                 ^
 ```
 
-`while (1)` with a `break` is a normal idiom, so a loop is warned about only
-when its condition is always **false** (`t5_14`, line 18, no warning). These
-are warnings, not errors: the program still compiles, and the optimizer
-removes the dead branch. The test runner now supports a `.warn` file, so the
-exact warning text is checked on every `make test`.
+**Semantic** (Phase 3). A program that is grammatical but doesn't mean
+anything. `tests/t3_21_errors_arg_count.cm` (the first call is above the
+called function's definition) and `tests/t2_04_errors_undeclared.cm`:
 
----
-
-## 9. Language design choices
-
-| # | Choice | What it simplified | What it gave up / the alternative |
-|---|---|---|---|
-| 1 | **Eager `&&` / `\|\|`** (section 6) | Expressions stay label-free, so the code generator's temporary rule still holds. | C semantics for side effects and guards like `n != 0 && x / n`. Alternative: short-circuit lowering, which needs the flush change described above. |
-| 2 | **Dangling else by `%prec`, not by grammar rewriting** | Two lines and one annotation. The grammar stays readable. | The alternative is the textbook *matched/unmatched* grammar (`stmt -> matched \| unmatched`), which is conflict-free with no precedence at all but doubles the statement rules. Mine depends on Bison's precedence feature. |
-| 3 | **No boolean type: conditions are `int`** | `if (n)` works, and the logical operators need no type checking. | No compile-time check that a condition is really a condition (`if (x = 1)` can't happen anyway, because assignment is a statement). |
-| 4 | **Case labels must be literal numbers** | `case_value -> NUM \| '-' NUM` means the duplicate check compares integers directly. | C allows constant *expressions* (`case 2 * 3:`). `constantValue()` already exists, so this would be a small extension. |
-| 5 | **Switch lowered to a compare chain** (section 7) | No new TAC instructions. Works for any case values. | Speed with many dense cases, where a jump table would win. |
-| 6 | **`continue` in a switch reaches the loop** | Matches C, and needed no new mechanism: the switch reuses the loop's label. | Nothing. Rejecting it would have been simpler, but wrong. |
-
----
-
-## 10. The new optimization: compare-and-branch fusion
-
-**What it does.** The code generator turns `IF_FALSE t GOTO L` with
-`t = a > b` into two instructions: one makes a 0/1 value and one tests it.
-MIPS can compare two registers and branch in a single instruction. The new
-peephole rule merges the pair:
-
-```asm
-    slt  $t2, $t0, $t1            ->      bge  $t0, $t1, L1   # peephole: fused slt + beqz
-    beqz $t2, L1
+```
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Wrong Argument Count                      ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 7
+  ❌ Error: Function 'two' takes 2 argument(s), but this call passes 1
+```
+```
+  📍 Location: Line 8
+  ❌ Error: Variable 'ghost' is used before being declared
+  💡 Suggestion: Add a declaration before using this variable:
+     → int ghost;  (add this before line 8)
 ```
 
-The rule covers all six comparisons and both branch senses: `beqz` takes the
-inverse comparison, `bnez` the same one. Switch dispatch (`seq` + `bnez`)
-becomes `beq`.
+In every case no assembly is written and the exit status is 1. There are 28
+error tests in all (`tests/*errors*.cm`), and each one's exact message is
+checked on every `make test` against `tests/expected/*.err`.
 
-**Why it's safe.** The 0/1 value disappears, so the rule fires only when
-nothing reads it afterward on **either** path: the fall-through and the
-branch target. It reuses the peephole pass's dead-register scan, which
-treats anything it can't follow as "still live." For this project, that scan
-now follows an unconditional `j` to its target (at most 16 hops), because
-every case body in a switch ends in `j Lend`. Without that, the dispatch was
-never fused. The rule also doesn't fire when the comparison overwrites one of
-its own operands (`slt $t0, $t0, $t1`). Six unit tests cover when it fires
-and when it must not.
-
-**Measured.** The method is the same as in Project 4 (`benchmarks/measure.sh`):
-
-- **Metric:** MIPS instructions executed, counted with SPIM's `step`.
-- **Startup:** SPIM's 6 startup instructions are subtracted.
-- **Repeats:** three runs of each build.
-- **Baseline:** the only difference is `-nofuse`.
-- **Benchmark:** `benchmarks/decisions.cm`, 3,000 iterations of an else-if chain, a nested `if` with `&&`/`||`/`!`, and a 4-way switch.
-
-`make bench-fuse`:
-
-| `decisions.cm` | Before (`-nofuse`) | After (default) | Reduction |
-|---|---|---|---|
-| Code size: MIPS instructions | 149 | 144 | 3.4% |
-| **Work done: MIPS instructions executed** | **229,786** | **220,036** | **4.2%** |
-| Runs | 229,786 · 229,786 · 229,786 | 220,036 · 220,036 · 220,036 | spread 0 |
-
-The output is identical (`1000 1000 1000 1500 4500`, which matches `gcc`).
-4.2% is above the 1% threshold I set in Project 4, which is meaningful
-because the simulator's count has zero spread.
-
-**Where the 9,750 instructions come from. The answer surprised me.** Five
-pairs are fused: three `slt + beqz → bge` (the loop test and the else-if
-chain) and two `seq + bnez → beq` (the switch dispatch). But SPIM counts
-*real* machine instructions, and several of these mnemonics are
-pseudo-instructions that the assembler expands:
-
-| Pair | Real instructions before | After | Saved per execution |
-|---|---|---|---|
-| `slt` + `beqz` → `bge` | 1 + 1 | 2 (MIPS hardware has no `bge`: it becomes `slt $at` + `bne`) | **0** |
-| `seq` + `bnez` → `beq` | 2–3 + 1 (`seq` is built from a branch and `ori`s) | 1 (`beq` is real) | **2–3** |
-
-So the three `slt` fusions make the listing shorter and easier to read but
-save nothing at run time. **All 9,750 come from the two switch-dispatch
-fusions**, and the arithmetic matches exactly. `case 1` is tested 2,250 times,
-equal 750 times (2 saved each) and unequal 1,500 times (3 saved each). `case 2`
-is tested 1,500 times, equal 750 and unequal 750:
-750×2 + 1,500×3 + 750×2 + 750×3 = **9,750**. The same holds for `sle`, `sge`,
-`sne` and `seq`, which are all multi-instruction pseudo-instructions, so
-fusing them is a real gain. `slt` and `sgt` are already single instructions,
-so fusing them only gains readability.
-
-**Where it doesn't help, also measured.** On Project 4's `hot_loop.cm`, fusion
-removes 2 instructions from the listing (58 → 56), but executed instructions
-are unchanged (60,990 both ways). Both of its fused pairs are `slt` loop
-tests, for the reason in the table. The lesson is the same as in the ARM
-comparison: count what the machine executes, not what the assembly file
-says.
-
-**All optimizations together** (`make bench`, baseline `-O0 -nopeep`):
-
-| Benchmark | Executed: unoptimized | Executed: optimized | Reduction |
-|---|---|---|---|
-| `hot_loop.cm` (Project 4) | 102,997 | 60,990 | 40.8% |
-| `decisions.cm` (Project 5) | 231,288 | 220,036 | 4.9% |
-
-`decisions.cm` gains less overall because it contains little for the TAC
-optimizer to fold. Most of its work is comparisons and branches, which is
-exactly the part fusion targets.
+**Phases 4–6 report internal errors differently.** Once Phase 3 accepts a
+program, any later failure is a bug in the compiler, not in the program.
+Those messages say so (for example `codegen: 'x' has no storage assigned
+(internal error in function 'f')`) instead of blaming the source.
 
 ---
 
-## 11. How to increase the complexity of language structures a compiler can handle
-
-Project 5 added four language structures (`if-else` nesting, `&&`/`||`/`!`,
-`switch` with `case`/`default`, and constant-condition analysis). **Every one
-of them went into the same six places, and no interface between phases
-changed.** That is the answer to "how do you make a compiler handle more
-complex structures": you don't redesign it. You extend each phase along a
-seam that is already there.
-
-**The six places, and what Project 5 changed in each:**
-
-| # | Place | Project 5 change | Interface it uses (unchanged) |
-|---|---|---|---|
-| 1 | `scanner.l`: tokens | `&&`, `\|\|`, `!`, `:` | `yylval`, token codes from `parser.tab.h` |
-| 2 | `parser.y`: grammar + precedence | logical rules, `switch_stmt`/`case_clause`, dangling-else `%prec`, two precedence levels | builds AST nodes through `ast.h` constructors |
-| 3 | `ast.h` / `ast.c`: tree | `NODE_SWITCH`, `NODE_CASE`, three constructors, printing | `ASTNode` with a `type` tag and a `data` union |
-| 4 | `semantic.c`: meaning | switch checks, `break` in a switch, constant-condition warnings, `alwaysReturns` for switch | walks the AST, reports by line number |
-| 5 | `tac.c`: lowering + optimizer | `&&`/`\|\|`/`!` to `TAC_AND`/`OR`/`NOT`; switch to `EQ` + `IF_TRUE` + labels; folding `!` | **no new TAC instructions were needed**: `AND`, `OR`, `NOT` and `IF_TRUE` were already in `tac.h` |
-| 6 | `codegen.c` + `peephole.c`: MIPS | 0/1 normalization; fusion rule | translates one TAC instruction at a time |
-
-**Why the interfaces held.** Each boundary is defined by *what* is passed,
-not *which constructs* exist:
-
-- **Tokens → parser.** A new operator is one more token code.
-- **Parser → AST.** A new statement is one more node type, and each phase
-  that walks the tree handles it with one more `case` in its
-  `switch (node->type)`.
-- **AST → TAC.** This is the most important seam. **High-level structures are
-  lowered into a small fixed set of low-level instructions** (labels, jumps,
-  conditional jumps, arithmetic). `switch`, `if`, `while` and `for` all
-  become the same four instructions. So the optimizer and the code generator
-  handle `switch` without knowing it exists: `codegen.c` needed no switch
-  code at all, and the existing flow passes optimize the dispatch like any
-  other branches.
-- **TAC → MIPS.** Per-instruction translation means a new TAC instruction is
-  one new case, and a new *source* construct usually needs none.
-
-**The recipe**, as I used it for `switch`:
-
-1. Write the tests first, with hand-worked expected output, including the
-   cases that must fail (`t5_11`, `t5_12`, `t5_20`).
-2. **Grammar:** add the rule and make sure `bison -v` still shows 0 conflicts.
-   A new conflict means the new structure is ambiguous, and it should be
-   resolved explicitly, as the dangling else is.
-3. **AST:** add a node type and a constructor, and update the printer, so the
-   tree can be audited before anything else is written.
-4. **Semantics:** list the rules the grammar *cannot* express (one default,
-   unique values, where `break` is legal) and check them here, with line
-   numbers.
-5. **Lowering:** express the structure with existing TAC instructions if at
-   all possible. If that's impossible, add one instruction and one code
-   generator case.
-6. **Back end and optimizer:** usually nothing. Then look at the generated
-   code for a new optimization opportunity. Here it was compare-and-branch
-   fusion.
-7. Run every previous test. A new structure must not change the meaning of
-   an old one.
-
-**Where complexity really grows.** It grows where structures *interact*, not
-in the structures themselves. `break` inside a `switch` inside a loop,
-`continue` passing through a switch to the loop, and `return` from inside a
-case each needed a decision about which construct "owns" a jump. A single
-label stack shared by loops and switches answers all three, and `t5_12` tests
-the combinations. Likewise, the dangling else only exists because `if` can
-*nest* inside `if`. For each new structure, the most useful question is
-"what happens when this appears inside each existing structure, and each
-existing structure inside it?"
-
----
-
-## 12. MIPS vs ARM, and the AST audit
-
-Both are separate documents with full listings:
-
-- **[docs/mips_vs_arm.md](docs/mips_vs_arm.md)** compiles `sign()` from section 4 for both. MIPS turns a comparison into a *value* (`slt`). ARM sets *flags* (`cmp`) and can make almost any instruction conditional (predication).
-
-  | Listing | Instructions | Real instructions | Branches |
-  |---|---|---|---|
-  | MIPS, this compiler | 28 | 44 (`sgt`/`seq`/`sne` are pseudo-instructions) | 4 |
-  | ARM, same translation | 37 | 37 | 4 |
-  | MIPS, hand-optimized | 9 | 9 | 4 |
-  | ARM, hand-optimized | 9 | 9 | **0** |
-
-  It also has a file-by-file table for retargeting. Six of ten source units don't change at all, because everything up to the TAC is target-independent. Only `codegen.c` and the peephole rules would be rewritten.
-- **[docs/ast_audit.md](docs/ast_audit.md)** audits four programs node by node: the dangling else, logical precedence, an else-if chain, and switch fall-through, the last one traced into TAC. No defects were found. It found one inefficiency, listed below.
-
----
-
-## 13. Known limitations
-
-- **`&&` and `||` don't short-circuit** (section 6). This matters only for
-  operands with side effects or that can trap. The fix is designed and is the
-  next step.
-- **Redundant normalization.** `a > 0 && b > 0` normalizes the comparison
-  results with `sne`, although `sgt` already produced 0/1. That's two wasted
-  instructions per `&&` of comparisons. The code generator would need to
-  remember which temporaries hold a 0/1 value.
-- **`switch` always uses a compare chain**, never a jump table.
-- **Case labels are literal numbers**, not constant expressions.
-- The hidden `__swN = x` copy stays in the TAC when copy propagation has
-  already replaced its uses. Dead-store elimination for variables applies
-  only to functions without labels (a Project 4 limitation).
-- From earlier milestones: no data-flow analysis (the optimizer forgets
-  everything at each label), no array bounds checking, at most four
-  parameters, no global initializers, global data limited by SPIM's 64 KB
-  default, and `main` cannot be called.
-
----
-
-## 14. Testing
+## 10. Testing and the regression run
 
 ```bash
-make check        # = make unittest + make test
+make check     # unit tests, then the regression suite
 ```
 
-**Current result: 193 / 193 passing** (48 unit tests and 145 regression
-runs). Every program that compiles is run twice, fully optimized and with
-every optimization off, and both must print the expected output. The
-compiler builds with 0 warnings under `-Wall` and runs clean under
-AddressSanitizer and UBSan on all 174 compiles of the test and benchmark
-programs.
+**Result: 201 / 201 checks pass.** That is 52 unit tests and 149 regression
+runs. The complete output is in
+[`docs/evidence/make_check.txt`](docs/evidence/make_check.txt).
 
-**Previous topics' tests still pass:** all 111 Project 2, 3 and 4
-regression runs (`t2_*`, `ast_demo`, `t3_*`, `t4_*`) run unchanged on every
-`make test`. Two Project 4 expected-error files (`t4_20`, `t4_21`) were
-updated, because the message now says `'break' is not inside any loop or
-switch`. The program and the line number are the same.
-
-**Random differential testing.** A generator produced 600 programs. They
-contain nested `if`/`else` (including unbraced dangling elses), `&&`, `||`,
-`!`, `switch` with fall-through and `default` in any position, loops with
-`break`/`continue`, functions and arrays. Each one ran through this compiler
-in five modes (default, `-O0`, `-nopeep`, `-O0 -nopeep`, `-nofuse`) and
-through `gcc`. **All 600 matched in every mode.**
-
-| Test | Checks |
-|---|---|
-| `t5_01`–`t5_05` | Supplied: if, dangling else, logical operators, switch, nested switch |
-| `t5_06_nested_if` | Four levels of nesting, every path taken once; a four-level `if` inside a loop with `break` |
-| `t5_07_dangling_else_four_cases` | All four `(a, b)` combinations, with the output each reading would give |
-| `t5_08_logical_truth_table` | Truth tables, `2 && 1` = 1, `2 && 4` = 1, negatives, `!!7` = 1 |
-| `t5_09_logical_precedence` | Eight expressions whose value changes under the wrong grouping |
-| `t5_10_decisions_in_programs` | Decisions with loops, arrays and functions: search, max, count, else-if chains |
-| `t5_11_switch` | Fall-through, default first, grouped cases, negative cases, no match, evaluated once, return in a case, empty switch |
-| `t5_12_switch_and_loops` | `break` leaves the switch, `continue` reaches the loop, a loop in a case, nested switch |
-| `t5_13_eager_evaluation` | Documents that both operands run (where C would differ) |
-| `t5_14_constant_conditions` | Four warnings, checked word for word by a `.warn` file; no warning for `while (1)` |
-| `t5_15_readme_example` | The program from section 4 and the ARM comparison |
-| `t5_20_errors_switch` | Duplicate case value, second default |
-| `t5_21_errors_jumps` | `continue` in a switch outside any loop, `break` outside both |
-| `t5_22_errors_logic_syntax` | A single `&`, a variable as a case label, `case` outside a switch |
-
-The `.out` files for my tests come from the hand-worked values in each file's
-header. I checked those values against `gcc`, and they match for every test
-except `t5_13`, which documents the one intended difference.
+- **Every test from Topics 2 through 5 passes**, unchanged: `t2_*`,
+  `ast_demo`, `t3_*`, `t4_*` and `t5_*`. Topic 6 adds the professor's
+  `t6_06_everything` and `t6_07_benchmark`.
+- Every test program states its expected result in its header comment, and
+  `tests/expected/` holds the exact expected output (`.out`), error messages
+  (`.err`) or warnings (`.warn`).
+- Every program that compiles is **run twice**, fully optimized and with
+  every optimization off. Both must print the expected output, so an
+  optimizer bug can't hide.
+- **Unit tests** (`tests/unit/`) feed hand-built TAC to the optimizer and
+  hand-written assembly to the peephole pass. They cover cases the language
+  can't easily produce, including both Topic 6 fixes.
+- **Random differential testing** (`make fuzz`, `tests/fuzz.py`). A generator writes programs with nested
+  `if`/`else`, loops with `break`/`continue`, `switch`, logic, functions and
+  arrays. Each runs through this compiler in five modes (default, `-O0`,
+  `-nopeep`, `-O0 -nopeep`, `-nofuse`) and through `gcc`. With `make fuzz FUZZ_N=600`, **all 600 programs matched `gcc` in all five modes** ([`docs/evidence/fuzz.txt`](docs/evidence/fuzz.txt)).
+- The compiler builds with **0 warnings** under `-Wall`.
 
 ---
 
-## 15. CST-405 Compiler Design Checklist
+## 11. Design decisions
 
-| Checklist item | Where |
-|---|---|
-| Lexical analyzer | `scanner.l` (logical operators and `:` added) |
-| Syntax analyzer: scans tokens, verifies the grammar | `parser.y` (Bison LALR(1), **0 conflicts**, dangling else resolved) |
-| Symbol table | `symtab.c` (storage) and the scope stack in `semantic.c` (visibility) |
-| Parse tree creation functions and display | `ast.c`, including `SWITCH`, `CASE`, `DEFAULT` and `&&`/`\|\|`/`!` |
-| Syntax errors with location | Error productions with line, column and caret (`t5_22`) |
-| Certifies correct code when there are no lexical or syntax errors | `main.c`: "✓ Parse succeeded" |
-| Semantic analyzer (separate file) | `semantic.c`, including the switch checks and constant-condition warnings |
-| Semantic errors with location | `t5_20`, `t5_21` |
-| Generates 3-address code, saved to a file | `tac.c`; `<output>.tac`, `<output>.optimized.tac` |
-| Flow optimization | Branch simplification, jump threading, jump-to-next, unreachable code, unused labels |
-| Peephole optimization | `peephole.c`, including the new compare-and-branch fusion |
-| Other optimizations | Folding (now including `!`, `&&`, `\|\|`), propagation, algebraic, dead code, dead stores |
-| Code generator: MIPS for SPIM/QtSPIM, saved to a file | `codegen.c`; `<output>.s` |
+Each of these was a choice between real alternatives.
+
+**Language design**
+
+| Decision | Alternative | Why I chose this |
+|---|---|---|
+| **Eager `&&` / `\|\|`**: both operands are always evaluated | Short-circuit, as in C | Short-circuit code puts a label in the middle of an expression, so a temporary would have to stay in a register across it. The code generator's rule is the opposite: at every label it writes back variables and forgets temporaries, and that rule is what keeps the register cache correct. Eager evaluation keeps expressions label-free. The cost: `n != 0 && x / n` still divides, and `f() && g()` always calls both (`t5_13`). For operands without side effects the result is identical. |
+| **`switch` lowered to a chain of comparisons** | A jump table | A table costs one indirect jump however many cases there are, but its size is `max - min + 1`, so `case 1` and `case 1000` need 1000 entries. The chain works for any values and needs no new TAC instructions. Compare-and-branch fusion (Project 5) then makes each test a single `beq`. |
+| **`for` gets its own AST node**, not rewritten into a `while` | Desugar in the parser: `init; while (cond) { body; update; }` | In the desugared form a `continue` would jump past the update and never advance the loop. A separate node gives `continue` a place to land, just before the update. |
+| **Dangling else by precedence** (`%prec`) | The textbook matched/unmatched grammar | Two declarations instead of doubling every statement rule. The grammar stays readable, and `bison -v` still reports 0 conflicts. |
+| **`int` is the only type** | `bool`, `char`, `float` | Every value is one 32-bit word, so storage, registers and the calling convention are all uniform. It is the biggest limit on what programs can say (section 12). |
+
+**Implementation approach**
+
+| Decision | Alternative | Why |
+|---|---|---|
+| **Three-address code between the front and back ends** | Generate MIPS straight from the AST | Phases 1–5 don't know the target exists. Retargeting to ARM means rewriting `codegen.c` and the peephole rules, and nothing else (`docs/mips_vs_arm.md`). The optimizer is also far simpler on a flat list than on a tree. |
+| **Two-pass semantic analysis** | One pass, with forward declarations required | The first pass records every signature, so functions can call each other in any order, which mutual recursion needs. |
+| **Unique names after Phase 3** (`x` in an inner block becomes `x.2`) | Keep scopes alive into the back end | Phases 4–6 work with a flat namespace and never need a scope stack. |
+| **Optimizer run to a fixed point** | One pass in a carefully chosen order | Transformations feed each other, and repeating until nothing changes finds combinations no single order would. `-onepass` shows the difference. |
+| **A register cache that flushes at every label** | Graph-coloring allocation | Correct without any liveness analysis. The cost is the reloads measured in section 8.3. |
+
+**What I would do differently.** I would build a flow graph with liveness
+information early, in Topic 4. Three of the limitations below (registers
+flushed at every label, the optimizer forgetting everything at a label, and
+the scanning dead-code check) all have that one missing analysis as their
+cause. I would also have written the benchmarks in Topic 4 rather than
+Topic 6. All four optimizer problems in section 8.4 had been there since
+Topic 4, and the tests didn't catch them because the output was always
+*correct*, just slower to produce and less optimized than it should have
+been. Only measurement showed it.
 
 ---
 
-## 16. Project layout
+## 12. Known limitations
+
+Each limit has a reason, and lifting it has a cost. The ones that apply at a
+specific place in the code are also commented there (search the source for
+`KNOWN LIMITATION`).
+
+| # | Limitation | Why it exists | What lifting it would take |
+|---|---|---|---|
+| 1 | **`int` is the only type.** No `bool`, `char`, `float` or strings, so `print` prints integers only. | Every value is one word, so no phase needs type rules. | A real type field in the AST and symbol table, type rules and conversions in Phase 3, and `float` registers and instructions in Phase 6. |
+| 2 | **At most four parameters per function.** | Arguments are passed only in `$a0`–`$a3`. A fifth is a semantic error, not a crash. | Pass the rest on the stack, and decide whether caller or callee pops them. Changes `codegen.c` and the frame layout. |
+| 3 | **No array bounds checking.** `a[7]` on `int a[5]` reads or writes past the array without any error. | No length survives to run time, and an array parameter doesn't know its length at all. | Pass the length with every array, then one compare and branch per subscript. |
+| 4 | **`&&` and `\|\|` don't short-circuit.** | The code generator's flush-at-every-label rule (section 11). | Lower `a && b` to branches in Phase 4, and make the flush write back temporaries that are live across the label. About 30 lines in two files. |
+| 5 | **Registers are written back and forgotten at every label and jump**, so loops reload their variables every iteration. | The code generator has no liveness information across basic blocks. | A flow graph, liveness analysis, and then a real register allocator such as graph coloring. |
+| 6 | **The optimizer forgets everything at a label.** Constants and copies are not carried into loops or across `if`/`else`. | All facts are local to one basic block. | The same flow graph, plus reaching definitions (or SSA form). |
+| 7 | **Dead code detection is a forward scan, quadratic in the worst case.** It is linear on every benchmark here, but a function with many values that are neither read nor overwritten would make each check scan to the end of the function. | `isReadLater()` answers "is this read later?" by scanning, rather than from a liveness analysis. The overwrite rule (section 8.4) usually stops the scan within a statement, but nothing guarantees it. | One backward liveness pass per function computes every answer at once, in linear time. It is the same analysis limitations 5 and 6 need. |
+| 8 | **No global initializers** (`int g = 5;` at the top level). Globals start at 0. | Globals are `.data` words, and the initial value would have to be a constant the parser can evaluate. | Fold the initializer in Phase 3, and emit `.word value` instead of `.word 0`. |
+| 9 | **`main` can't be called, and there is no input.** | `main` exits with syscall 10 instead of returning. Input was never part of the language. | Give `main` a normal epilogue and an `exit` wrapper. Add a `read()` built-in using syscall 5. |
+| 10 | **Names like `t0` and `L3` are reserved.** | They would collide with the compiler's temporaries and labels. | Prefix generated names with a character the scanner can't produce, such as `$t0`. |
+| 11 | **Very long programs need `spim -stext`.** | SPIM's default text segment is 64 KB, about 16,000 instructions. | Nothing in the compiler. Run SPIM with `-stext 8000000`, as `measure.sh` does. |
+
+---
+
+## 13. Cold-start README test
+
+The assignment requires that someone outside the team builds and runs the
+compiler from this README alone, on a clean checkout, and that what they had
+to guess is recorded here.
+
+| | |
+|---|---|
+| **Tested by** | *(to be filled in)* |
+| **Date** | *(to be filled in)* |
+| **Machine and OS** | *(to be filled in)* |
+| **Could they build it?** | *(to be filled in)* |
+| **Could they run it on their own program?** | *(to be filled in)* |
+| **What they had to guess or ask** | *(to be filled in)* |
+| **What I changed in the README afterward** | *(to be filled in)* |
+
+---
+
+## 14. Project layout
 
 ```
+README.md                       this file
 compiler/
-  scanner.l            Phase 1   tokens, lexical errors
-  parser.y             Phase 2   grammar, precedence, AST-building actions, syntax errors
-  ast.c / ast.h        Phase 2   AST node constructors and printer
-  semantic.c / .h      Phase 3   scope stack, two-pass checks, loop/switch checks, warnings
-  tac.c / tac.h        Phase 4/5 AST -> TAC (if, loop, logic and switch lowering), optimizer
-  codegen.c / .h       Phase 6   TAC -> MIPS, register cache, frames, calls
-  symtab.c / .h        Phase 6   name -> storage location
-  peephole.c / .h      Phase 6   peephole optimizer over the MIPS, including fusion
-  main.c                         the six-phase driver
-  benchmarks/                    hot_loop.cm, decisions.cm, measure.sh
-  tests/*.cm                     test programs
-  tests/expected/                expected output (.out), errors (.err) or warnings (.warn)
-  tests/run_tests.sh             regression runner
-  tests/unit/                    optimizer and peephole unit tests
+  Makefile                      build, test and measurement targets (section 4)
+  scanner.l                     Phase 1   tokens, lexical errors
+  parser.y                      Phase 2   grammar, precedence, AST-building actions, syntax errors
+  ast.c / ast.h                 Phase 2   AST nodes, constructors, printer
+  semantic.c / semantic.h       Phase 3   scopes, two-pass checks, warnings
+  tac.c / tac.h                 Phase 4/5 AST -> TAC, and the optimizer
+  codegen.c / codegen.h         Phase 6   TAC -> MIPS, register cache, frames, calls
+  symtab.c / symtab.h           Phase 6   where each variable is stored
+  peephole.c / peephole.h       Phase 6   peephole pass over the MIPS
+  trace.h                                 the -q switch for trace output
+  main.c                                  the driver: runs and times the six phases
+  benchmarks/
+    measure.sh                  execution: instructions executed, optimized vs not
+    compile_time.sh             compilation time per phase at several sizes
+    make_straight.py            generates the straight-line benchmark
+    nested_loop.cm              hot-loop benchmark
+    recursion.cm                call-heavy benchmark
+    hot_loop.cm, decisions.cm   Project 4 and 5 benchmarks
+  tests/
+    *.cm                        test programs (t2_* to t6_*)
+    expected/                   expected .out, .err and .warn files
+    run_tests.sh                the regression runner (make test)
+    fuzz.py                     random differential testing against gcc (make fuzz)
+    unit/                       optimizer and peephole unit tests
 docs/
-  mips_vs_arm.md                 the MIPS vs ARM comparison
-  ast_audit.md                   the AST audit
+  evidence/                     saved output: make check, make perf, error messages
+  mips_vs_arm.md                Project 5: MIPS vs ARM comparison
+  ast_audit.md                  Project 5: AST audit of four programs
 ```
 
-## 17. Credits
+---
 
-The course starter code supplied the headers, the reference scanner, the
-`parser.y` prologue, the TAC list and temporary-allocation machinery, Parts
-1–3 of `codegen.c`, the `main.c` driver, and tests `t2_01`–`t2_06`,
-`t3_01`–`t3_05`, `t4_01`–`t4_06` and `t5_01`–`t5_05`. Everything else is my
-own work, including every Project 5 phase change, tests `t5_06`–`t5_22`, the
-benchmark, the fusion optimization and both documents in `docs/`. Each source
-file's header comment lists its credits.
+## 15. Contribution and credits
+
+**I worked alone, so I wrote and debugged every phase.**
+
+| Phase | Files | Written by |
+|---|---|---|
+| 1. Lexical analysis | `scanner.l` | Starter scanner, extended by me: loop, logic and switch tokens, line and column tracking, lexical error reporting |
+| 2. Syntax analysis | `parser.y`, `ast.c`, `ast.h` | Starter prologue. All grammar rules, error productions, dangling-else resolution and AST nodes from Project 3 on: me |
+| 3. Semantic analysis | `semantic.c`, `semantic.h` | Me: scopes, two passes, every check and warning |
+| 4. Intermediate code | `tac.c`, `tac.h` | Starter TAC list and temporary allocator. All lowering (functions, arrays, loops, logic, switch): me |
+| 5. Optimization | `tac.c` | Me: all value and flow optimizations, and the Topic 6 fixes |
+| 6. Code generation | `codegen.c`, `symtab.c`, `peephole.c` | Starter register cache and frame layout. Calls, arrays, the peephole pass and fusion: me |
+| Driver | `main.c` | Starter driver. Phase timing, error stops and options: me |
+| Tests and measurement | `tests/`, `benchmarks/` | Supplied tests `t2_01`–`t2_06`, `t3_01`–`t3_05`, `t4_01`–`t4_06`, `t5_01`–`t5_05`, `t6_06`, `t6_07`. Every other test, the unit tests, the regression runner and all benchmarks: me |
+
+The course starter code is from CST-405 at Grand Canyon University. Each
+source file's header comment lists its own credits.

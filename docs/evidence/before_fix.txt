@@ -1,0 +1,50 @@
+BEFORE the fixes (Project 5 tac.c)
+Benchmark : /tmp/straight_2000.cm
+Baseline  : -O0 -nopeep   (the 'Unoptimized' column below)
+Output    : unoptimized [200 ]  optimized [200 ]
+SPIM startup instructions subtracted: 6
+
+Metric                                Unoptimized    Optimized  Reduction
+Code size: TAC instructions                  7632         7628       0.1%
+Code size: MIPS instructions                10299         4108      60.1%
+Work done: MIPS instructions executed        10297         4108      60.1%
+
+Executed-instruction runs:  unoptimized: 10297 10297 10297   optimized: 4108 4108 4108
+Spread across 3 runs:    unoptimized: 0   optimized: 0
+
+Benchmark : benchmarks/nested_loop.cm
+Baseline  : -O0 -nopeep   (the 'Unoptimized' column below)
+Output    : unoptimized [24502500 ]  optimized [24502500 ]
+SPIM startup instructions subtracted: 6
+
+Metric                                Unoptimized    Optimized  Reduction
+Code size: TAC instructions                    35           31      11.4%
+Code size: MIPS instructions                   59           44      25.4%
+Work done: MIPS instructions executed       271623       171621      36.8%
+
+Executed-instruction runs:  unoptimized: 271623 271623 271623   optimized: 171621 171621 171621
+Spread across 3 runs:    unoptimized: 0   optimized: 0
+
+Benchmark : benchmarks/recursion.cm
+Baseline  : -O0 -nopeep   (the 'Unoptimized' column below)
+Output    : unoptimized [2584 ]  optimized [2584 ]
+SPIM startup instructions subtracted: 6
+
+Metric                                Unoptimized    Optimized  Reduction
+Code size: TAC instructions                    23           21       8.7%
+Code size: MIPS instructions                   51           45      11.8%
+Work done: MIPS instructions executed       175590       171408       2.4%
+
+Executed-instruction runs:  unoptimized: 175590 175590 175590   optimized: 171408 171408 171408
+Spread across 3 runs:    unoptimized: 0   optimized: 0
+
+N        lex+parse       AST  semantic       TAC   optimize   codegen      TOTAL   spread
+1000          1.29      1.33      0.80      4.03     205.78     83.44     296.78     37.5
+2000          2.56      2.73      1.58      7.90     775.43    186.03     981.69     75.7
+4000          5.12      5.59      3.04     15.47    3010.30    354.19    3392.19    146.9
+8000          9.97     11.48      6.84     32.22   12019.23    738.30   12847.17    251.4
+16000        24.10     24.67     15.44     72.80   50937.47   1403.58   52478.98    442.2
+(milliseconds; median of 3 runs; spread = max - min of the 3 totals)
+    passes to fixed point : 20
+AFTER:
+    passes to fixed point : 3

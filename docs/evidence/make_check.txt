@@ -1,0 +1,215 @@
+$ make check
+gcc -g -Wall -o tests/unit/test_optimizer tests/unit/test_optimizer.c tac.o
+gcc -g -Wall -o tests/unit/test_peephole tests/unit/test_peephole.c peephole.o
+TAC optimizer
+  PASS  folding + propagation + dead code + dead store
+  PASS  algebraic identities on an unknown value (p+0, p*1, 0*p)
+  PASS  branch always taken -> GOTO; skipped code unreachable; GOTO to next removed
+  PASS  branch never taken -> removed
+  PASS  constant propagated into a condition, then the branch simplified
+  PASS  a store is kept in a function with a live label (no DSE across jumps)
+  PASS  code behind an unused label is unreachable
+  PASS  jump threading: IF_TRUE p GOTO L1 / L1: GOTO L2  ->  IF_TRUE p GOTO L2
+  PASS  code after RETURN removed, declarations kept
+  PASS  a store to a global is never removed as dead
+  PASS  a known value does not leak into the next function
+  PASS  a call invalidates what is known about a global
+  PASS  propagation does not rewrite a function name
+  PASS  an unused division is kept (it can still trap)
+  PASS  unary minus on a literal is folded
+  PASS  a constant subscript is propagated; array accesses are kept
+  PASS  division by zero is not folded (it must trap at run time)
+  PASS  a cycle of jumps terminates and is still an infinite loop
+  PASS  a value set before a loop is not propagated past the loop's label
+  PASS  while (1) with an unconditional break collapses to straight-line code
+  PASS  logical operators on constants fold to exactly 1 or 0
+  PASS  a self-copy (t0 = t0) is removed and the optimizer settles
+  PASS  a recycled temporary overwritten before it is read is dead
+  PASS  an overwrite behind a branch does not make the value dead
+  PASS  a chain of dead values is removed in a single pass
+
+  25 case(s), 0 failure(s)
+
+peephole optimizer
+  PASS  self move is deleted
+  PASS  store then load of the same slot, same register: load deleted
+  PASS  store then load into another register: load becomes move
+  PASS  load then store back to the same slot: store deleted
+  PASS  jump to the very next label is deleted
+  PASS  jump to a jump is threaded to the final target
+  PASS  $v0 overwritten before the exit syscall: first write is dead
+  PASS  register overwritten before it is read: first write is dead
+  PASS  $t register is dead after jr $ra (caller-saved)
+  PASS  deleting one dead write exposes another (fixed point)
+  PASS  $v0 is the return value: kept before jr $ra
+  PASS  a label between store and load breaks the window
+  PASS  a value read by a branch is live
+  PASS  scan stops at a jump: value kept (could be read at the target)
+  PASS  div is never deleted (it can trap on a zero divisor)
+  PASS  argument registers are read by syscall
+  PASS  stores are never deleted as dead
+  PASS  load then store through the same register is not a no-op
+  PASS  a shift into the address register keeps its source live
+  PASS  a dead shift is removed once its result is overwritten
+  PASS  a cycle of jumps terminates and is still an infinite loop
+  PASS  sle + beqz fuses into bgt (branch when the test is FALSE)
+  PASS  seq + bnez fuses into beq (switch dispatch shape)
+  PASS  the target is reached through a jump and still checked
+  PASS  no fusion when the result is read on the fall-through path
+  PASS  no fusion when the result is read at the branch target
+  PASS  no fusion when the comparison overwrites one of its own operands
+
+  27 case(s), 0 failure(s)
+
+Regression tests (tests/*.cm against tests/expected/)
+  PASS  ast_demo
+  PASS  ast_demo [-O0 -nopeep]
+  PASS  t2_01_basics
+  PASS  t2_01_basics [-O0 -nopeep]
+  PASS  t2_02_chained
+  PASS  t2_02_chained [-O0 -nopeep]
+  PASS  t2_03_comments
+  PASS  t2_03_comments [-O0 -nopeep]
+  PASS  t2_04_errors_undeclared (rejected as expected)
+  PASS  t2_05_errors_syntax (rejected as expected)
+  PASS  t2_06_three_errors (rejected as expected)
+  PASS  t2_07_precedence
+  PASS  t2_07_precedence [-O0 -nopeep]
+  PASS  t2_08_reassign
+  PASS  t2_08_reassign [-O0 -nopeep]
+  PASS  t2_09_algebra
+  PASS  t2_09_algebra [-O0 -nopeep]
+  PASS  t2_10_errors_redeclared (rejected as expected)
+  PASS  t2_11_errors_lexical (rejected as expected)
+  PASS  t2_12_errors_unterminated_comment (rejected as expected)
+  PASS  t2_13_errors_reserved (rejected as expected)
+  PASS  t2_14_errors_use_before_decl (rejected as expected)
+  PASS  t3_01_arithmetic
+  PASS  t3_01_arithmetic [-O0 -nopeep]
+  PASS  t3_02_globals
+  PASS  t3_02_globals [-O0 -nopeep]
+  PASS  t3_03_arrays
+  PASS  t3_03_arrays [-O0 -nopeep]
+  PASS  t3_04_functions
+  PASS  t3_04_functions [-O0 -nopeep]
+  PASS  t3_05_scope
+  PASS  t3_05_scope [-O0 -nopeep]
+  PASS  t3_06_recursion
+  PASS  t3_06_recursion [-O0 -nopeep]
+  PASS  t3_07_nested_calls
+  PASS  t3_07_nested_calls [-O0 -nopeep]
+  PASS  t3_08_activation_records
+  PASS  t3_08_activation_records [-O0 -nopeep]
+  PASS  t3_09_arrays
+  PASS  t3_09_arrays [-O0 -nopeep]
+  PASS  t3_10_math
+  PASS  t3_10_math [-O0 -nopeep]
+  PASS  t3_11_scope
+  PASS  t3_11_scope [-O0 -nopeep]
+  PASS  t3_12_namespaces
+  PASS  t3_12_namespaces [-O0 -nopeep]
+  PASS  t3_13_if_flow
+  PASS  t3_13_if_flow [-O0 -nopeep]
+  PASS  t3_14_void
+  PASS  t3_14_void [-O0 -nopeep]
+  PASS  t3_15_register_pressure
+  PASS  t3_15_register_pressure [-O0 -nopeep]
+  PASS  t3_16_programs
+  PASS  t3_16_programs [-O0 -nopeep]
+  PASS  t3_17_comparisons
+  PASS  t3_17_comparisons [-O0 -nopeep]
+  PASS  t3_18_large_frames
+  PASS  t3_18_large_frames [-O0 -nopeep]
+  PASS  t3_19_limits
+  PASS  t3_19_limits [-O0 -nopeep]
+  PASS  t3_20_errors_undeclared (rejected as expected)
+  PASS  t3_21_errors_arg_count (rejected as expected)
+  PASS  t3_22_errors_duplicates (rejected as expected)
+  PASS  t3_23_errors_array_size (rejected as expected)
+  PASS  t3_24_errors_array_use (rejected as expected)
+  PASS  t3_25_errors_return (rejected as expected)
+  PASS  t3_26_errors_limits (rejected as expected)
+  PASS  t3_27_errors_no_main (rejected as expected)
+  PASS  t3_28_errors_main_params (rejected as expected)
+  PASS  t3_29_errors_return_outside (rejected as expected)
+  PASS  t3_30_errors_syntax (rejected as expected)
+  PASS  t3_31_errors_keyword (rejected as expected)
+  PASS  t3_32_errors_call_main (rejected as expected)
+  PASS  t3_33_activity5_scope
+  PASS  t3_33_activity5_scope [-O0 -nopeep]
+  PASS  t3_34_activity1_math
+  PASS  t3_34_activity1_math [-O0 -nopeep]
+  PASS  t4_01_while
+  PASS  t4_01_while [-O0 -nopeep]
+  PASS  t4_02_for
+  PASS  t4_02_for [-O0 -nopeep]
+  PASS  t4_03_break
+  PASS  t4_03_break [-O0 -nopeep]
+  PASS  t4_04_nested
+  PASS  t4_04_nested [-O0 -nopeep]
+  PASS  t4_05_relational
+  PASS  t4_05_relational [-O0 -nopeep]
+  PASS  t4_06_optimize
+  PASS  t4_06_optimize [-O0 -nopeep]
+  PASS  t4_07_zero_iterations
+  PASS  t4_07_zero_iterations [-O0 -nopeep]
+  PASS  t4_08_nested_break
+  PASS  t4_08_nested_break [-O0 -nopeep]
+  PASS  t4_09_order_of_operations
+  PASS  t4_09_order_of_operations [-O0 -nopeep]
+  PASS  t4_10_continue
+  PASS  t4_10_continue [-O0 -nopeep]
+  PASS  t4_11_for_forms
+  PASS  t4_11_for_forms [-O0 -nopeep]
+  PASS  t4_12_loops_and_functions
+  PASS  t4_12_loops_and_functions [-O0 -nopeep]
+  PASS  t4_13_optimizer_loops
+  PASS  t4_13_optimizer_loops [-O0 -nopeep]
+  PASS  t4_14_fixed_point
+  PASS  t4_14_fixed_point [-O0 -nopeep]
+  PASS  t4_15_temp_across_branch
+  PASS  t4_15_temp_across_branch [-O0 -nopeep]
+  PASS  t4_20_errors_break_outside (rejected as expected)
+  PASS  t4_21_errors_break_flat (rejected as expected)
+  PASS  t4_22_errors_loop_semantic (rejected as expected)
+  PASS  t4_23_errors_loop_syntax (rejected as expected)
+  PASS  t5_01_if
+  PASS  t5_01_if [-O0 -nopeep]
+  PASS  t5_02_dangling_else
+  PASS  t5_02_dangling_else [-O0 -nopeep]
+  PASS  t5_03_logical
+  PASS  t5_03_logical [-O0 -nopeep]
+  PASS  t5_04_switch
+  PASS  t5_04_switch [-O0 -nopeep]
+  PASS  t5_05_nested_switch
+  PASS  t5_05_nested_switch [-O0 -nopeep]
+  PASS  t5_06_nested_if
+  PASS  t5_06_nested_if [-O0 -nopeep]
+  PASS  t5_07_dangling_else_four_cases
+  PASS  t5_07_dangling_else_four_cases [-O0 -nopeep]
+  PASS  t5_08_logical_truth_table
+  PASS  t5_08_logical_truth_table [-O0 -nopeep]
+  PASS  t5_09_logical_precedence
+  PASS  t5_09_logical_precedence [-O0 -nopeep]
+  PASS  t5_10_decisions_in_programs
+  PASS  t5_10_decisions_in_programs [-O0 -nopeep]
+  PASS  t5_11_switch
+  PASS  t5_11_switch [-O0 -nopeep]
+  PASS  t5_12_switch_and_loops
+  PASS  t5_12_switch_and_loops [-O0 -nopeep]
+  PASS  t5_13_eager_evaluation
+  PASS  t5_13_eager_evaluation [-O0 -nopeep]
+  PASS  t5_14_constant_conditions
+  PASS  t5_14_constant_conditions [-O0 -nopeep]
+  PASS  t5_14_constant_conditions (warnings as expected)
+  PASS  t5_15_readme_example
+  PASS  t5_15_readme_example [-O0 -nopeep]
+  PASS  t5_20_errors_switch (rejected as expected)
+  PASS  t5_21_errors_jumps (rejected as expected)
+  PASS  t5_22_errors_logic_syntax (rejected as expected)
+  PASS  t6_06_everything
+  PASS  t6_06_everything [-O0 -nopeep]
+  PASS  t6_07_benchmark
+  PASS  t6_07_benchmark [-O0 -nopeep]
+
+  149 passed, 0 failed

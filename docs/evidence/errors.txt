@@ -1,0 +1,195 @@
+===== tests/t2_11_errors_lexical.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * Characters that are not part of the language.  The scanner skips them and
+     3	 * keeps going, so once they are removed the rest parses cleanly -- which is
+     4	 * exactly why the driver must check the lexical error count itself and must
+     5	 * NOT certify this program as correct.
+     6	 * Expected: two lexical errors, '@' at line 8 column 6 and '$' at line 10
+     7	 * column 9, and no code generated. */
+     8	int a@;
+     9	a = 4;
+    10	print(a)$;
+
+$ ./minicompiler tests/t2_11_errors_lexical.cm out.s -q
+Lexical Error at line 8, column 6: unknown character '@'
+Lexical Error at line 10, column 9: unknown character '$'
+
+✗ Compilation stopped: 2 lexical error(s) — the scanner met characters that are not part of the language.
+  Fix the errors listed above and compile again.
+(exit status 1)
+
+===== tests/t2_12_errors_unterminated_comment.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * A block comment that is never closed.  The error must point at the line
+     3	 * and column where the comment STARTS (line 9, column 1), and the text
+     4	 * inside the comment must not be reported as a pile of bogus tokens.
+     5	 * Expected: one lexical error, "unterminated comment", at line 9 column 1. */
+     6	int a;
+     7	a = 1;
+     8	print(a);
+     9	/* this comment never ends
+    10	print(a + 1);
+
+$ ./minicompiler tests/t2_12_errors_unterminated_comment.cm out.s -q
+Lexical Error at line 9, column 1: unterminated comment (missing the closing */)
+
+✗ Compilation stopped: 1 lexical error(s) — the scanner met characters that are not part of the language.
+  Fix the errors listed above and compile again.
+(exit status 1)
+
+===== tests/t2_05_errors_syntax.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * A missing semicolon. The parser should say WHICH line and WHAT it expected,
+     3	 * not just "syntax error".
+     4	 * Expected: a syntax error reported at or near line 7. */
+     5	int x;
+     6	int y;
+     7	x = 5
+     8	y = 6;
+     9	print(y);
+
+$ ./minicompiler tests/t2_05_errors_syntax.cm out.s -q
+Syntax Error at line 7, column 6: missing ';' after the assignment to 'x'
+     7 | x = 5
+       |      ^
+
+✗ Compilation stopped: the program is not syntactically valid.
+  Fix the errors listed above and compile again.
+(exit status 1)
+
+===== tests/t3_30_errors_syntax.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * Syntax errors in the new constructs, all reported in one run.
+     3	 * Expected: errors on lines 6, 7, 8 and 9. */
+     4	int main() {
+     5	    int a[3];
+     6	    a[0] = 1
+     7	    return 0
+     8	    int b[2]
+     9	    print(a[0] / );
+    10	    return 0;
+    11	}
+
+$ ./minicompiler tests/t3_30_errors_syntax.cm out.s -q
+Syntax Error at line 6, column 13: missing ';' after the assignment to an element of 'a'
+     6 |     a[0] = 1
+       |             ^
+Syntax Error at line 7, column 13: missing ';' after the return statement
+     7 |     return 0
+       |             ^
+Syntax Error at line 8, column 13: missing ';' after the declaration of array 'b'
+     8 |     int b[2]
+       |             ^
+Syntax Error at line 9, column 17: expected a value after '/'
+     9 |     print(a[0] / );
+       |                 ^
+
+✗ Compilation stopped: the program is not syntactically valid.
+  Fix the errors listed above and compile again.
+(exit status 1)
+
+===== tests/t2_04_errors_undeclared.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * It parses cleanly — every statement matches the grammar — but it does not
+     3	 * mean anything: `ghost` was never declared.  Only the semantic analyzer can
+     4	 * catch that, which is the whole reason Phase 3 exists.
+     5	 * Expected: one semantic error naming `ghost` and its line number. */
+     6	int x;
+     7	x = 1;
+     8	print(ghost);
+
+$ ./minicompiler tests/t2_04_errors_undeclared.cm out.s -q
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Undeclared Variable                      ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 8
+  ❌ Error: Variable 'ghost' is used before being declared
+  💡 Suggestion: Add a declaration before using this variable:
+     → int ghost;  (add this before line 8)
+
+
+✗ Compilation stopped: the program is syntactically valid but
+  does not mean anything the compiler can translate.  See the
+  semantic errors listed above.
+(exit status 1)
+
+===== tests/t3_21_errors_arg_count.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * Expected: wrong argument counts on lines 7 and 8 (too few, then too many),
+     3	 * including a call above the function's definition. */
+     4	int one(int a) { return a; }
+     5	
+     6	int main() {
+     7	    print(two(1));
+     8	    print(one(1, 2));
+     9	    return 0;
+    10	}
+    11	
+    12	int two(int a, int b) { return a + b; }
+
+$ ./minicompiler tests/t3_21_errors_arg_count.cm out.s -q
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Wrong Argument Count                      ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 7
+  ❌ Error: Function 'two' takes 2 argument(s), but this call passes 1
+
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Wrong Argument Count                      ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 8
+  ❌ Error: Function 'one' takes 1 argument(s), but this call passes 2
+
+
+✗ Compilation stopped: the program is syntactically valid but
+  does not mean anything the compiler can translate.  See the
+  semantic errors listed above.
+(exit status 1)
+
+===== tests/t5_20_errors_switch.cm
+     1	/* THIS PROGRAM IS SUPPOSED TO FAIL.
+     2	 * Two semantic checks a switch makes possible; neither can be a grammar rule,
+     3	 * because a case clause is grammatical however often it appears with
+     4	 * whatever value.  Expected errors:
+     5	 *   line 11  duplicate case value 1 (first used on line 10)
+     6	 *   line 13  a second default (the first is on line 12)
+     7	 * The nested switch on lines 15-18 reuses the value 1 legally. */
+     8	int main() {
+     9	    switch (1) {
+    10	        case 1: print(1);
+    11	        case 1: print(2);
+    12	        default: print(3);
+    13	        default: print(4);
+    14	    }
+    15	    switch (2) {
+    16	        case 1:
+    17	            switch (3) { case 1: print(5); }
+    18	    }
+    19	    return 0;
+    20	}
+
+$ ./minicompiler tests/t5_20_errors_switch.cm out.s -q
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Duplicate Case Value                      ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 11
+  ❌ Error: duplicate case value 1 (first used on line 10)
+
+
+╔════════════════════════════════════════════════════════════╗
+║ SEMANTIC ERROR - Duplicate Default                         ║
+╚════════════════════════════════════════════════════════════╝
+  📍 Location: Line 13
+  ❌ Error: This switch already has a default (line 12)
+  💡 Suggestion: keep only one default
+
+
+✗ Compilation stopped: the program is syntactically valid but
+  does not mean anything the compiler can translate.  See the
+  semantic errors listed above.
+(exit status 1)
+
