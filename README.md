@@ -834,19 +834,21 @@ specific place in the code are also commented there (search the source for
 
 ## 13. Cold-start README test
 
-The assignment requires that someone outside the team builds and runs the
-compiler from this README alone, on a clean checkout, and that what they had
-to guess is recorded here.
+Someone outside the team cloned the repository into a fresh folder and
+followed this README on their own, without asking me anything. They built
+the compiler, ran the test suite and the worked example, and compiled and
+ran a program of their own.
 
 | | |
 |---|---|
-| **Tested by** | *(to be filled in)* |
-| **Date** | *(to be filled in)* |
-| **Machine and OS** | *(to be filled in)* |
-| **Could they build it?** | *(to be filled in)* |
-| **Could they run it on their own program?** | *(to be filled in)* |
-| **What they had to guess or ask** | *(to be filled in)* |
-| **What I changed in the README afterward** | *(to be filled in)* |
+| **Tested by** | Mason Schaubeck |
+| **Date** | December 16, 2026 |
+| **Machine and OS** | Windows 11 PC with WSL Ubuntu |
+| **Could they build it?** | Yes. `make check` passed every test (`149 passed, 0 failed`). |
+| **Could they run it on their own program?** | Yes. Their own program compiled, and its output in SPIM was correct. |
+| **What they had to guess or ask** | Nothing. They reported no step where they had to guess, improvise or look something up. |
+| **What they found confusing, wrong or missing** | Nothing. |
+| **What I changed in the README afterward** | Nothing needed changing. Before the test, I had already followed the README myself on a fresh copy of exactly the files in the repository (build, `make check`, the worked example, `make fuzz`, `make clean`) and fixed what that found. |
 
 ---
 
